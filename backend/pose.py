@@ -1,0 +1,197 @@
+"""Deterministic, timestamped squat analysis in image-plane geometry."""
+
+from collections import deque
+from dataclasses import dataclass
+from math import acos, degrees, exp, hypot, isfinite
+from statistics import median
+from typing import Iterable, Literal
+
+JOINTS = ("shoulder", "hip", "knee", "ankle")
+MAX_GAP_MS = 250
+MIN_VISIBILITY = 0.60
+Smoothing = Literal["off", "ema", "median"]
+
+
+@dataclass(frozen=True)
+class Point:
+    x: float
+    y: float
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Frame:
+    ms: int
+    joints: dict[str, Point]
+
+
+def angle(a: Point, b: Point, c: Point, aspect: float = 1.0) -> float | None:
+    """Scale normalized x into y units before measuring the included angle."""
+    x, y = (a.x - b.x) * aspect, a.y - b.y
+    u, v = (c.x - b.x) * aspect, c.y - b.y
+    first, second = hypot(x, y), hypot(u, v)
+    if min(first, second) <= 1e-6 or not all(map(isfinite, (first, second))):
+        return None
+    dot = (x / first) * (u / second) + (y / first) * (v / second)
+    return degrees(acos(max(-1.0, min(1.0, dot))))
+
+
+def measure(frame: Frame, aspect: float) -> tuple[float | None, float | None, float, str]:
+    if any(name not in frame.joints for name in JOINTS):
+        return None, None, 0.0, "missing_joints"
+    points = [frame.joints[name] for name in JOINTS]
+    if any(not (0 <= p.confidence <= 1) or not all(map(isfinite, (p.x, p.y))) for p in points):
+        return None, None, 0.0, "invalid_joints"
+    confidence = min(p.confidence for p in points)
+    if confidence < MIN_VISIBILITY or any(not (0 <= p.x <= 1 and 0 <= p.y <= 1) for p in points):
+        return None, None, confidence, "low_visibility"
+    shoulder, hip, knee, ankle = points
+    angles = angle(hip, knee, ankle, aspect), angle(shoulder, hip, knee, aspect)
+    if None in angles:
+        return None, None, confidence, "invalid_geometry"
+    return *angles, confidence, "assessable"
+
+
+class Filter:
+    def __init__(self, mode: Smoothing):
+        self.mode = mode
+        self.values: deque[tuple[int, float]] = deque()
+
+    def apply(self, ms: int, value: float) -> float:
+        if self.mode == "ema" and self.values:
+            last, previous = self.values.pop()
+            value = previous + (1 - exp(-(ms - last) / 90)) * (value - previous)
+        self.values.append((ms, value))
+        while len(self.values) > 1 and ms - self.values[0][0] > (180 if self.mode == "median" else 0):
+            self.values.popleft()
+        return median(v for _, v in self.values) if self.mode == "median" else value
+
+
+class LandmarkFilter:
+    def __init__(self, mode: Smoothing):
+        self.axes = {name: (Filter(mode), Filter(mode)) for name in JOINTS}
+
+    def reset(self) -> None:
+        for x, y in self.axes.values():
+            x.values.clear()
+            y.values.clear()
+
+    def apply(self, frame: Frame) -> Frame:
+        points = {}
+        for name, (x, y) in self.axes.items():
+            point = frame.joints[name]
+            points[name] = Point(x.apply(frame.ms, point.x), y.apply(frame.ms, point.y), point.confidence)
+        return Frame(frame.ms, points)
+
+
+class Squat:
+    """A cycle needs a fresh standing anchor and a continuous valid bottom."""
+
+    def __init__(self):
+        self.state = "seeking_up"
+        self.standing_since: int | None = None
+        self.started = 0
+        self.bottom: int | None = None
+        self.risen = False
+        self.reps: list[dict[str, int]] = []
+
+    def reset(self) -> None:
+        self.state = "seeking_up"
+        self.standing_since = None
+        self.bottom = None
+        self.risen = False
+
+    def step(self, ms: int, knee: float, hip: float) -> None:
+        standing = knee >= 160 and hip >= 150
+        if self.state == "seeking_up":
+            if not standing:
+                self.standing_since = None
+            elif self.standing_since is None:
+                self.standing_since = ms
+            elif ms - self.standing_since >= 150:
+                self.state = "up"
+        elif self.state == "up":
+            if knee <= 145:
+                self.started = ms
+                self.state = "descending"
+        elif ms - self.started > 8000:
+            self.reset()
+        elif standing:
+            if self.risen and self.bottom is not None and ms - self.started >= 500:
+                self.reps.append({"start_ms": self.started, "bottom_ms": self.bottom, "end_ms": ms})
+            self.reset()
+            self.standing_since = ms
+        elif self.state == "descending" and knee <= 105 and hip <= 125:
+            self.state = "down"
+            self.bottom = ms
+        elif self.state == "down" and knee >= 120:
+            if self.bottom is not None and ms - self.bottom >= 100:
+                self.state = "ascending"
+                self.risen = True
+            else:
+                self.state = "descending"
+                self.bottom = None
+        elif self.state == "ascending" and knee <= 105:
+            self.state = "down"
+            self.bottom = ms if hip <= 125 else None
+            self.risen = False
+
+
+def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, smoothing: Smoothing = "ema") -> dict:
+    if duration_ms < 1 or not isfinite(aspect) or aspect <= 0 or smoothing not in ("off", "ema", "median"):
+        raise ValueError("Invalid analysis parameters")
+    squat = Squat()
+    landmarks = LandmarkFilter(smoothing)
+    samples, windows, transitions = [], [], []
+    previous: int | None = None
+    previous_reason = "sampling_gap"
+
+    def cover(start: int, end: int, reason: str) -> None:
+        if end <= start:
+            return
+        if windows and windows[-1]["reason"] == reason:
+            windows[-1]["end_ms"] = end
+        else:
+            windows.append({"start_ms": start, "end_ms": end, "reason": reason})
+
+    def cover_until(ms: int) -> None:
+        if previous is None:
+            cover(0, ms, "sampling_gap")
+        elif ms - previous > MAX_GAP_MS:
+            cover(previous, ms, "sampling_gap")
+        else:
+            cover(previous, ms, previous_reason)
+
+    for frame in frames:
+        ms = frame.ms
+        if not 0 <= ms < duration_ms or previous is not None and ms <= previous:
+            raise ValueError("Frame timestamps must increase within the clip")
+        cover_until(ms)
+        before = squat.state
+        if previous is not None and ms - previous > MAX_GAP_MS:
+            squat.reset()
+            landmarks.reset()
+        knee, hip, confidence, reason = measure(frame, aspect)
+        if reason == "assessable":
+            frame = landmarks.apply(frame)
+            knee, hip, _, reason = measure(frame, aspect)
+        if knee is None or hip is None:
+            squat.reset()
+            landmarks.reset()
+        else:
+            squat.step(ms, knee, hip)
+        if squat.state != before:
+            transitions.append({"ms": ms, "state": squat.state})
+        samples.append({
+            "ms": ms, "knee": None if knee is None else round(knee, 2), "hip": None if hip is None else round(hip, 2),
+            "confidence": round(confidence, 3), "reason": reason, "state": squat.state,
+            "overlay": [[round(p.x, 4), round(p.y, 4)] for p in (frame.joints[name] for name in JOINTS)]
+            if reason == "assessable" else None,
+        })
+        previous, previous_reason = ms, reason
+    cover_until(duration_ms)
+    return {
+        "algorithm": "squat-1", "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
+        "reps": squat.reps, "samples": samples, "quality_windows": windows, "transitions": transitions,
+        "assessable_ms": sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable"),
+    }

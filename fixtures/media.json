@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "public_fixtures": {
+    "obstruction": {
+      "title": "Squats Wikipedia.webm",
+      "author": "CRiles23",
+      "source": "https://commons.wikimedia.org/wiki/File:Squats_Wikipedia.webm",
+      "download": "https://upload.wikimedia.org/wikipedia/commons/2/21/Squats_Wikipedia.webm",
+      "license": "CC BY-SA 3.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/3.0/",
+      "sha256": "d37c07d2ae87af305a7e74ad0dc41f71281e20a0eac5a15247e792d1d56a4b32",
+      "format": "webm",
+      "start": 0,
+      "end": 8,
+      "size": [
+        640,
+        360
+      ],
+      "transformation": "Trim the first eight seconds, remove audio, resize and re-encode H.264 at 25 fps",
+      "role": "Obstruction and close-framing smoke input",
+      "independent_labels": null
+    },
+    "bodyweight-frames": {
+      "title": "Squats 01.gif",
+      "author": "Zimmermanns",
+      "source": "https://commons.wikimedia.org/wiki/File:Squats_01.gif",
+      "download": "https://upload.wikimedia.org/wikipedia/commons/5/52/Squats_01.gif",
+      "license": "CC BY 3.0",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "sha256": "c34a652472eee7059b29d489094db448d4c03c8dcbea1af9700a1b3ae906454e",
+      "format": "gif",
+      "start": 0,
+      "end": 5,
+      "size": [
+        640,
+        360
+      ],
+      "transformation": "Hold each GIF frame for its authored duration, resize and re-encode H.264 at 25 fps",
+      "role": "Low temporal resolution bodyweight squat smoke input",
+      "independent_labels": null
+    },
+    "bodyweight": {
+      "title": "Bodyweight Squats.gif",
+      "author": "Danielflefil",
+      "source": "https://commons.wikimedia.org/wiki/File:Bodyweight_Squats.gif",
+      "download": "https://thumb.wikimedia.org/wikipedia/commons/thumb/d/df/Bodyweight_Squats.gif/500px-Bodyweight_Squats.gif",
+      "license": "CC BY-SA 4.0",
+      "license_url": "https://creativecommons.org/licenses/by-sa/4.0/",
+      "sha256": "14f1febdd9827951c0099ae2df6288fa5afb7b83c1fb99882f7505486982af85",
+      "format": "gif",
+      "start": 0,
+      "end": 2.72,
+      "size": [
+        500,
+        500
+      ],
+      "transformation": "Wikimedia 500-pixel derivative, original timestamps, H.264 at 25 fps",
+      "role": "Continuous side-view bodyweight squat smoke input",
+      "independent_labels": null
+    },
+    "edited-cycle": {
+      "title": "Body Weight Squat (DVIDS 517502)",
+      "author": "U.S. Marine Corps, video credited to Cpl. Amber Jennings and posted by Capt. Joshua Pena",
+      "source": "https://www.dvidshub.net/video/517502/body-weight-squat",
+      "download": "https://d34w7g4gy10iej.cloudfront.net/video/1704/DOD_104245094/DOD_104245094-1024x576-1769k.mp4",
+      "license": "U.S. public domain, DVIDS public-use notice applies",
+      "license_url": "https://www.dvidshub.net/about/copyright",
+      "sha256": "05b5870da6ebc66abcfd5715a2864e21299d176dc2c87524d3f5904c37450f66",
+      "format": "mov",
+      "start": 14.5,
+      "end": 19,
+      "size": [
+        640,
+        360
+      ],
+      "reverse": true,
+      "transformation": "Trim to one descent, remove audio, resize, mirror the frames in time for ascent and encode H.264 at 25 fps",
+      "role": "Deliberately edited video with one constructed cycle for full decode-to-count smoke",
+      "independent_labels": null
+    }
+  }
+}

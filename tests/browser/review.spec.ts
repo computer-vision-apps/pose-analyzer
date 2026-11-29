@@ -1,0 +1,150 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test } from "@playwright/test";
+import { existsSync } from "node:fs";
+
+const root = "/api/v1/pose-sessions";
+const key = "a".repeat(64);
+const mediaPath = process.env.CV07_TEST_VIDEO ?? ".local/blank.mp4";
+
+test("health, owner-scoped API, validated correction, deletion and local boundary", async ({ request }) => {
+  const health = await request.get("/health/live");
+  expect(await health.json()).toEqual({ project: "CV-07", status: "ok" });
+  expect((await request.post(`${root}?source=demo`)).status()).toBe(401);
+  expect((await request.post(`${root}?source=demo`, { headers: { Origin: "https://example.org", "X-Pose-Key": key } })).status()).toBe(403);
+  expect((await request.post(`${root}?source=demo`, { headers: { Host: "example.org", "X-Pose-Key": key } })).status()).toBe(403);
+  expect((await request.post(`${root}?source=demo`, {
+    headers: { "Sec-Fetch-Site": "cross-site", "X-Pose-Key": key },
+  })).status()).toBe(403);
+
+  const headers = { "X-Pose-Key": key };
+  const created = await request.post(`${root}?source=demo`, { headers });
+  expect(created.status()).toBe(201);
+  const { id } = await created.json();
+  expect((await request.get(`${root}/${id}/metrics`)).status()).toBe(401);
+  expect((await request.get(`${root}/${id}/metrics`, { headers: { "X-Pose-Key": "b".repeat(64) } })).status()).toBe(404);
+  expect((await request.delete(`${root}/${id}`, { headers: { "X-Pose-Key": "b".repeat(64) } })).status()).toBe(404);
+  expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: true } })).status()).toBe(422);
+  expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: -1 } })).status()).toBe(422);
+  const updated = await request.patch(`${root}/${id}/correction`, { headers, data: { count: 0 } });
+  expect(await updated.json()).toMatchObject({ rep_count: 1, correction: 0 });
+  expect((await request.get(`${root}/${id}`, { headers })).headers()["cache-control"]).toBe("no-store");
+  expect((await request.delete(`${root}/${id}`, { headers })).status()).toBe(204);
+  expect((await request.get(`${root}/${id}/metrics`, { headers })).status()).toBe(404);
+});
+
+test("synthetic review, chart alternative, controls, correction and delete", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try synthetic sample" }).click();
+  await expect(page.getByRole("heading", { name: "Session results" })).toBeFocused();
+  await expect(page.getByText("5.1 of 6 seconds")).toBeVisible();
+  const overlay = page.getByRole("checkbox", { name: "Skeleton overlay" });
+  await overlay.uncheck();
+  await expect(overlay).not.toBeChecked();
+  await overlay.check();
+  const play = page.getByRole("button", { name: "Play", exact: true });
+  await play.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "4.2–5.1 s" }).click();
+  await expect(page.locator(".stage-status")).toHaveText("Cannot assess");
+  await page.getByRole("slider").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("slider")).toHaveValue("4250");
+  await page.getByRole("button", { name: "4.2–5.1 s" }).click();
+  await expect(page.getByRole("slider")).toHaveValue("4200");
+  await page.getByText("Show angle measurements", { exact: true }).click();
+  await expect(page.getByRole("table", { name: "Joint angles" })).toBeVisible();
+  await expect(page.getByRole("row").filter({ hasText: "4.2Unavailable" }).first()).toContainText("Cannot assess");
+  await page.getByRole("spinbutton", { name: "Reviewed count" }).fill("2");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.getByText("Reviewed count: 2")).toBeVisible();
+  await expect(page.locator(".metric").first()).toHaveText("1");
+  await page.getByRole("button", { name: "Clear correction" }).click();
+  await expect(page.getByText("Reviewed count: 2")).toHaveCount(0);
+  await page.getByRole("button", { name: "Delete session", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Delete session", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+  await expect(page.getByRole("status")).toHaveText("Session deleted.");
+  await expect(page.getByLabel("Exercise video")).toBeFocused();
+});
+
+test("narrow reflow, keyboard focus and axe", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  const errors: string[] = [];
+  const outside: string[] = [];
+  page.on("pageerror", error => errors.push(error.message));
+  page.on("request", request => {
+    if (!request.url().startsWith("http://127.0.0.1:8070/")) outside.push(request.url());
+  });
+  await page.goto("/");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link", { name: "Skip to session" })).toBeFocused();
+  await page.getByRole("button", { name: "Try synthetic sample" }).click();
+  await expect(page.getByRole("heading", { name: "Session results" })).toBeVisible();
+  await page.getByText("Show angle measurements", { exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.evaluate(() => { document.documentElement.style.fontSize = "200%"; });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.evaluate(() => { document.documentElement.style.fontSize = ""; });
+  expect((await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"]).analyze()).violations).toEqual([]);
+  expect(errors).toEqual([]);
+  expect(outside).toEqual([]);
+  await page.getByRole("button", { name: "Delete session", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+});
+
+test("bad upload is recoverable and user can cancel a pending transfer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel("Exercise video").setInputFiles({
+    name: "bad.mp4", mimeType: "video/mp4", buffer: Buffer.from("not a video"),
+  });
+  const button = page.getByRole("button", { name: "Analyze clip" });
+  await expect(button).toBeDisabled();
+  await page.getByRole("checkbox", { name: /I have permission/ }).check();
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("Choose an upright");
+  // Hold the fetch until the real cancel button aborts it.
+  let release!: () => void;
+  const delay = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/pose-sessions?source=video*", async route => {
+    await delay;
+    await route.abort().catch(() => {});
+  });
+  await button.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("status")).toHaveText("Analysis canceled.");
+  release();
+  await expect(button).toBeEnabled();
+});
+
+test("prerecorded bytes reach CPU model and the same-origin review", async ({ page }) => {
+  test.skip(!existsSync(mediaPath), "Generate the integration clip and install the optional local model.");
+  test.setTimeout(90_000);
+  await page.goto("/");
+  await page.getByLabel("Exercise video").setInputFiles(mediaPath);
+  await page.getByRole("checkbox", { name: /I have permission/ }).check();
+  const request = page.waitForResponse(response => response.url().includes("/metrics"));
+  await page.getByRole("button", { name: "Analyze clip" }).click();
+  const run = await (await request).json();
+  expect(run.source).toBe("video");
+  if (process.env.CV07_EXPECTED_REPS !== undefined) {
+    expect(run.rep_count).toBe(Number(process.env.CV07_EXPECTED_REPS));
+  } else if (!process.env.CV07_TEST_VIDEO) {
+    expect(run.rep_count).toBe(0);
+    expect(run.assessable_ms).toBe(0);
+  }
+  expect(run.model.name).toContain("MediaPipe");
+  expect(run.media.sampled_frames).toBeGreaterThan(5);
+  await expect(page.getByText("Prerecorded clip")).toBeVisible();
+  await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect.poll(() => page.locator("video").evaluate(video => video.currentTime)).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Delete session", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+  await expect(page.locator("video")).toHaveCount(0);
+});
