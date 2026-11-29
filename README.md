@@ -73,4 +73,4 @@ The pretrained BlazePose GHUM Lite model and MediaPipe runtime are Apache-2.0. M
 - `web` owns the review experience. `public/pose-analyzer.model.json` supplies its authored text.
 - `tests` covers geometry, replay, evaluation, media boundaries and the browser journey.
 - `tools/sample_media.py` generates reproducible local media checks.
-- [Architecture and owner checkpoints](docs/architecture.md) describes design, limits and evidence.
+- [Architecture and review checkpoints](docs/architecture.md) describes design, limits and evidence.
