@@ -1,8 +1,8 @@
+import tempfile
+import unittest
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
-import tempfile
-import unittest
 
 from backend.fixtures import frames
 from backend.model import ModelUnavailable, verify

@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import dataclass
 from math import acos, degrees, exp, hypot, isfinite
 from statistics import median
-from typing import Iterable, Literal
+from typing import Iterable, Literal, TypedDict
 
 JOINTS = ("shoulder", "hip", "knee", "ankle")
 MAX_GAP_MS = 250
@@ -50,6 +50,12 @@ def measure(frame: Frame, aspect: float) -> tuple[float | None, float | None, fl
     if None in angles:
         return None, None, confidence, "invalid_geometry"
     return *angles, confidence, "assessable"
+
+
+class Window(TypedDict):
+    start_ms: int
+    end_ms: int
+    reason: str
 
 
 class Filter:
@@ -142,7 +148,8 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         raise ValueError("Invalid analysis parameters")
     squat = Squat()
     landmarks = LandmarkFilter(smoothing)
-    samples, windows, transitions = [], [], []
+    samples, transitions = [], []
+    windows: list[Window] = []
     previous: int | None = None
     previous_reason = "sampling_gap"
 

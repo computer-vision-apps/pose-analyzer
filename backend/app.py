@@ -1,9 +1,9 @@
 """Loopback FastAPI entry point for Exercise Pose & Rep Analyzer."""
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-import re
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request, Response

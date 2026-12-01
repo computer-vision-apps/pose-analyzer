@@ -1,10 +1,10 @@
 """Generate a synthetic video or transcode a checksum-pinned public fixture."""
 
 import argparse
+import json
 from fractions import Fraction
 from hashlib import sha256
 from itertools import chain, islice
-import json
 from pathlib import Path
 
 import av

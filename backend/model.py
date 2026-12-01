@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
-from backend.pose import Frame, JOINTS, Point
+from backend.pose import JOINTS, Frame, Point
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = ROOT / ".local" / "pose_landmarker_lite.task"
