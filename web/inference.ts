@@ -1,5 +1,5 @@
-import { frontal } from "./calibration";
-import { Analyzer, measure, squat, type Frame, type Rules } from "./pose";
+import { squat, type Frame, type Rules } from "./pose";
+import { replay } from "./replay";
 import type { Run, Smoothing } from "./api";
 
 export type Detection = { sides:[Frame,Frame]; inferenceMs:number };
@@ -46,21 +46,6 @@ export function mediaEvent(video:HTMLVideoElement,type:string,signal:AbortSignal
     video.addEventListener("error",()=>fail("unsupported_video"),options);
     signal.addEventListener("abort",()=>fail("canceled"),options);
   });
-}
-export function bestSide(rows:Detection[],aspect:number) {
-  const scores=[0,0];
-  for (const {sides} of rows) sides.forEach((f,i)=>{
-    const s=measure(f,aspect);
-    if(s.reason==="assessable") scores[i]+=s.confidence;
-  });
-  return scores[1]>scores[0]?1:0;
-}
-export function replay(rows:Detection[],width:number,height:number,duration:number,mode:Smoothing,rules:Rules=squat) {
-  const aspect=width/height, side=bestSide(rows,aspect);
-  const analyzer=new Analyzer(aspect,mode,rules);
-  for (const row of rows) analyzer.step(row.sides[side],frontal(row.sides,aspect));
-  return {...analyzer.finish(duration),source:"video" as const,media:{width,height},correction:null,
-    model:{name:"MediaPipe BlazePose GHUM Lite"}, inference_fps:rows.length*1000/rows.reduce((s,r)=>s+r.inferenceMs,0)};
 }
 export async function analyzeFile(file:File,mode:Smoothing,signal:AbortSignal,rules:Rules=squat):Promise<Run> {
   if (file.size>24*1024*1024) throw Error("request_too_large");

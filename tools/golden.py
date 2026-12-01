@@ -10,8 +10,8 @@ from backend.pose import analyze
 GOLDEN = Path(__file__).resolve().parents[1] / "fixtures/golden.json"
 
 
-def reference(series, duration, aspect, preset):
-    run = analyze(series, duration, aspect=aspect, smoothing=preset)
+def reference(series, duration, aspect, preset, frontal_ms=None):
+    run = analyze(series, duration, aspect=aspect, smoothing=preset, frontal_ms=frontal_ms)
     return {
         "events": run["reps"], "transitions": run["transitions"], "windows": run["quality_windows"],
         "angles": [[s["knee"], s["hip"]] for s in run["samples"]],

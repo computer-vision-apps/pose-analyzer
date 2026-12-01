@@ -1,6 +1,7 @@
 import { calibrate,cues,frontal,rulesFor,type Calibration } from "./calibration";
 import { useEffect,useRef,useState } from "react";
-import { detector, bestSide } from "./inference";
+import { bestSide } from "./replay";
+import { detector } from "./inference";
 import { Analyzer } from "./pose";
 import { copy } from "./content";
 import type { Sample,Smoothing } from "./api";

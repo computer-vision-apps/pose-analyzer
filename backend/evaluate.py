@@ -11,8 +11,9 @@ from statistics import mean, median
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.cli import read_video_file
+from backend.definition import SQUAT
 from backend.fixtures import DURATION_MS, frames
-from backend.pose import analyze
+from backend.pose import Frame, Point, analyze
 from backend.process import run_video
 from backend.video import VideoError
 
@@ -28,6 +29,12 @@ SYNTHETIC = (
 )
 
 
+class Calibration(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    standing: int = Field(ge=150, le=170)
+    bottom: int = Field(ge=95, le=115)
+
+
 class Clip(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(pattern=r"^[a-z0-9_-]{1,48}$")
@@ -35,6 +42,11 @@ class Clip(BaseModel):
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     source_and_rights: str = Field(min_length=1, max_length=300)
     scenario: str = Field(pattern=r"^[a-z0-9_-]{1,48}$")
+    view: str = Field(default="unspecified", max_length=40)
+    speed: str = Field(default="unspecified", max_length=40)
+    clothing: str = Field(default="unspecified", max_length=40)
+    lighting: str = Field(default="unspecified", max_length=40)
+    calibration: Calibration | None = None
     reviewer_code: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
     reviewer_blinded: bool
     count: int = Field(ge=0, le=100)
@@ -62,30 +74,49 @@ def latency(predicted: list[int], reference: list[int] | None) -> dict:
             prediction_index += 1
         else:
             reference_index += 1
-    return {"matched": len(signed), "signed_ms": signed,
-            "missed": len(reference) - len(signed), "extra": len(predicted) - len(signed)}
+    return {
+        "matched": len(signed),
+        "signed_ms": signed,
+        "missed": len(reference) - len(signed),
+        "extra": len(predicted) - len(signed),
+    }
 
 
 def outcome(result: dict, expected_count: int, reference_ms: list[int] | None) -> dict:
     ended = [rep["end_ms"] for rep in result["reps"]]
     return {
-        "expected": expected_count, "estimated": result["rep_count"],
+        "expected": expected_count,
+        "estimated": result["rep_count"],
         "absolute_error": abs(result["rep_count"] - expected_count),
         "assessable_fraction": round(result["assessable_ms"] / result["duration_ms"], 4),
-        "assessable_ms": result["assessable_ms"], "duration_ms": result["duration_ms"],
+        "assessable_ms": result["assessable_ms"],
+        "duration_ms": result["duration_ms"],
         **latency(ended, reference_ms),
     }
 
 
 def summary(rows: list[dict]) -> dict:
     if not rows:
-        return {"clips": 0, "rep_count_mae": None, "assessable_fraction": None, "matched": 0, "median_signed_ms": None}
+        return {
+            "clips": 0,
+            "rep_count_mae": None,
+            "assessable_fraction": None,
+            "matched": 0,
+            "missed": None,
+            "extra": None,
+            "median_signed_ms": None,
+        }
     delays = [delay for row in rows for delay in row["signed_ms"]]
     return {
         "clips": len(rows),
         "rep_count_mae": round(mean(row["absolute_error"] for row in rows), 4),
-        "assessable_fraction": round(sum(row["assessable_ms"] for row in rows) / sum(row["duration_ms"] for row in rows), 4),
-        "matched": len(delays), "median_signed_ms": median(delays) if delays else None,
+        "assessable_fraction": round(
+            sum(row["assessable_ms"] for row in rows) / sum(row["duration_ms"] for row in rows), 4
+        ),
+        "matched": len(delays),
+        "median_signed_ms": median(delays) if delays else None,
+        "missed": sum(r["missed"] for r in rows) if all(r["missed"] is not None for r in rows) else None,
+        "extra": sum(r["extra"] for r in rows) if all(r["extra"] is not None for r in rows) else None,
     }
 
 
@@ -127,8 +158,9 @@ def clip_data(clip: Clip, directory: Path) -> bytes:
     if not clip.reviewer_blinded:
         raise ValueError("The reviewer must label without viewing model estimates.")
     if clip.completion_ms is not None and (
-        len(clip.completion_ms) != clip.count or clip.completion_ms != sorted(set(clip.completion_ms))
-        or any(ms < 0 or ms >= 30_000 for ms in clip.completion_ms)
+        len(clip.completion_ms) != clip.count
+        or clip.completion_ms != sorted(set(clip.completion_ms))
+        or any(ms < 0 or ms >= 60_000 for ms in clip.completion_ms)
     ):
         raise ValueError("Completion times must be increasing and match the reference count.")
     return data
@@ -155,12 +187,84 @@ async def videos(path: Path) -> dict:
     return {"evidence": "prerecorded_clips", "independent_human_labels": "reviewer-declared", "settings": settings}
 
 
+def replay_capture(capture: dict, name: str, calibration: Calibration | None):
+    series = [Frame(f["ms"], {k: Point(**p) for k, p in f["joints"].items()}) for f in capture["frames"]]
+    rules = {**SQUAT, **(calibration.model_dump() if calibration else {})}
+    reference = analyze(
+        series, capture["duration"], aspect=capture["aspect"], rules=rules, frontal_ms=set(capture["frontal_ms"])
+    )
+    measured = capture["settings"][name]
+    for key in ("duration_ms", "assessable_ms", "reps", "rep_count", "transitions", "quality_windows"):
+        if reference[key] != measured[key]:
+            raise ValueError(f"Browser and reference disagree on {key}")
+    return measured
+
+
+def grouped(rows):
+    return {
+        "overall": summary(rows),
+        "by": {
+            key: {value: summary([r for r in rows if r[key] == value]) for value in sorted({r[key] for r in rows})}
+            for key in ("view", "speed", "clothing", "lighting")
+        },
+    }
+
+
+async def paired(paths: list[Path], captures: Path) -> dict:
+    groups = {key: [] for key in ("python_default", "browser_default", "python_calibrated", "browser_calibrated")}
+    seen = set()
+    skipped = []
+    for path in paths:
+        for clip in load_manifest(path).clips:
+            if clip.sha256 in seen or clip.completion_ms is None:
+                raise ValueError("Paired evaluation needs unique clips with completion timestamps")
+            seen.add(clip.sha256)
+            data = clip_data(clip, path.parent.resolve())
+            with (captures / (clip.sha256 + ".json")).open("rb") as f:
+                raw = f.read(4 * 1024 * 1024 + 1)
+            if len(raw) > 4 * 1024 * 1024:
+                raise ValueError("Browser capture exceeds 4 MiB")
+            capture = json.loads(raw)
+            if capture["sha256"] != clip.sha256:
+                raise ValueError("Browser capture checksum does not match the clip")
+            for name, calibration in (("default", None), ("calibrated", clip.calibration)):
+                if name == "calibrated" and not calibration:
+                    skipped.append({"id": clip.id, "condition": name, "reason": "No independent calibration"})
+                    continue
+                if calibration and capture["calibration"] != calibration.model_dump():
+                    raise ValueError("Use the same calibration in both paths")
+                browser = replay_capture(capture, name, calibration)
+                try:
+                    native = await run_video(
+                        data, "ema", (calibration.standing, calibration.bottom) if calibration else None
+                    )
+                except VideoError as exc:
+                    skipped.append({"id": clip.id, "condition": name, "reason": str(exc)})
+                    continue
+                for method, result in (("python", native), ("browser", browser)):
+                    if clip.completion_ms and clip.completion_ms[-1] >= result["duration_ms"]:
+                        raise ValueError("Completion outside clip")
+                    row = {
+                        "id": clip.id,
+                        **clip.model_dump(include={"view", "speed", "clothing", "lighting"}),
+                        **outcome(result, clip.count, clip.completion_ms),
+                    }
+                    groups[method + "_" + name].append(row)
+    return {"settings": {k: {**grouped(rows), "clips": rows} for k, rows in groups.items()}, "skipped": skipped}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--labels", type=Path, help="Independent human annotation manifest")
+    parser.add_argument("--browser-dir", type=Path, help="Folder of browser landmark captures for paired evaluation")
+    parser.add_argument("--labels", type=Path, nargs="+", help="Independent human annotation manifest")
     args = parser.parse_args()
     try:
-        results = asyncio.run(videos(args.labels)) if args.labels else synthetic()
+        if args.browser_dir and args.labels:
+            results = asyncio.run(paired(args.labels, args.browser_dir))
+        elif args.browser_dir or (args.labels and len(args.labels) != 1):
+            parser.error("Supply both --labels and --browser-dir for paired evaluation")
+        else:
+            results = asyncio.run(videos(args.labels[0])) if args.labels else synthetic()
     except (ValueError, OSError, VideoError) as exc:
         parser.exit(1, f"Evaluation input error: {exc}\n")
     print(json.dumps(results, indent=2))

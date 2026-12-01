@@ -31,9 +31,10 @@ async def receive(pipe: asyncio.StreamReader) -> bytearray:
     return response
 
 
-async def run_video(video: bytes, smoothing: Smoothing) -> dict:
+async def run_video(video: bytes, smoothing: Smoothing, calibration: tuple[int, int] | None = None) -> dict:
+    args = [str(v) for v in calibration] if calibration else []
     child = await asyncio.create_subprocess_exec(
-        sys.executable, "-m", "backend.worker", smoothing, cwd=ROOT,
+        sys.executable, "-m", "backend.worker", smoothing, *args, cwd=ROOT,
         env={**os.environ, "MPLCONFIGDIR": str(ROOT / ".local" / "matplotlib"), "PYTHONNOUSERSITE": "1"},
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),

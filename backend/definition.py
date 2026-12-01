@@ -1,4 +1,5 @@
 """A four-joint chain and timing rules for a flexion/extension cycle."""
+
 import json
 from pathlib import Path
 
@@ -21,8 +22,11 @@ def validate(d: dict) -> dict:
     for key, spec in schema["properties"].items():
         if spec["type"] == "integer" and (type(d[key]) is not int or not spec["minimum"] <= d[key] <= spec["maximum"]):
             raise ValueError("Invalid exercise threshold")
-    if not (d["bottom"] < d["ascent"] < d["descent"] < d["standing"] and d["flexed"] < d["extended"]
-            and d["holdMs"] <= d["minMs"] < d["maxMs"]):
+    if not (
+        d["bottom"] < d["ascent"] < d["descent"] < d["standing"]
+        and d["flexed"] < d["extended"]
+        and d["holdMs"] <= d["minMs"] < d["maxMs"]
+    ):
         raise ValueError("Invalid cycle ordering")
     return d
 

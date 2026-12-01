@@ -4,12 +4,12 @@ import { Analyzer, type Frame, validate, squat } from "../../web/pose";
 import type { Smoothing } from "../../web/api";
 
 type Expected = { events: unknown; transitions: unknown; windows: unknown; angles: (number|null)[][] };
-type Case = { id:string; aspect:number; duration:number; frames:Frame[]; expected:Record<Smoothing,Expected> };
-const cases:Case[] = JSON.parse(readFileSync("fixtures/golden.json","utf8"));
+type Case = { id:string; aspect:number; duration:number; frontal_ms?:number[]; frames:Frame[]; expected:Record<Smoothing,Expected> };
+const cases:Case[] = ["golden","recorded"].flatMap(name=>JSON.parse(readFileSync("fixtures/"+name+".json","utf8")));
 for (const c of cases) for (const mode of ["off","ema","median"] as const) {
   test(c.id+" "+mode, () => {
     const a = new Analyzer(c.aspect,mode);
-    for (const frame of c.frames) a.step(frame);
+    for (const frame of c.frames) a.step(frame,c.frontal_ms?.includes(frame.ms));
     const result = a.finish(c.duration), e = c.expected[mode];
     expect(result.reps).toEqual(e.events);
     expect(result.transitions).toEqual(e.transitions);
