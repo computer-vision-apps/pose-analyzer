@@ -117,6 +117,7 @@ export default function Review({ run, url, locked, onCorrect, onDelete }: Props)
             : copy("percent", { value: Math.round(score * 100) })}</dd></div>
         </dl>
         <p className="muted small">{copy("uncertainty")}</p>
+        {run.inference_fps!==undefined && <p>{copy("fileFps",{fps:Math.round(run.inference_fps)})}</p>}
         <p className="provenance">{run.model ? copy("model", { name: run.model.name }) : copy("demoModel")}</p>
       </section>
     </div>

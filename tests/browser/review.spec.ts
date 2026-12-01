@@ -72,13 +72,13 @@ test("synthetic review, chart alternative, controls, correction and delete", asy
   await expect(page.getByLabel("Exercise video")).toBeFocused();
 });
 
-test("narrow reflow, keyboard focus and axe", async ({ page }) => {
+test("narrow reflow, keyboard focus and axe", async ({ page,baseURL }) => {
   await page.setViewportSize({ width: 320, height: 740 });
   const errors: string[] = [];
   const outside: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   page.on("request", request => {
-    if (!request.url().startsWith("http://127.0.0.1:8070/")) outside.push(request.url());
+    if (!request.url().startsWith(baseURL+"/")) outside.push(request.url());
   });
   await page.goto("/");
   await page.keyboard.press("Tab");
@@ -107,10 +107,12 @@ test("bad upload is recoverable and user can cancel a pending transfer", async (
   await page.getByRole("checkbox", { name: /I have permission/ }).check();
   await button.click();
   await expect(page.getByRole("alert")).toContainText("Choose an upright");
-  // Hold the fetch until the real cancel button aborts it.
+  // Hold the local model load until the cancel button interrupts it.
+  if (!existsSync(mediaPath)) return;
+  await page.getByLabel("Exercise video").setInputFiles(mediaPath);
   let release!: () => void;
   const delay = new Promise<void>(resolve => { release = resolve; });
-  await page.route("**/api/v1/pose-sessions?source=video*", async route => {
+  await page.route("**/assets/vision/**", async route => {
     await delay;
     await route.abort().catch(() => {});
   });
@@ -127,18 +129,17 @@ test("prerecorded bytes reach CPU model and the same-origin review", async ({ pa
   await page.goto("/");
   await page.getByLabel("Exercise video").setInputFiles(mediaPath);
   await page.getByRole("checkbox", { name: /I have permission/ }).check();
-  const request = page.waitForResponse(response => response.url().includes("/metrics"));
+  const sent:string[]=[];
+  page.context().on("request", r=>{
+    if(r.method()!=="GET" || (r.url().startsWith("http") && new URL(r.url()).origin!==new URL(page.url()).origin))
+      sent.push(r.url());
+  });
   await page.getByRole("button", { name: "Analyze clip" }).click();
-  const run = await (await request).json();
-  expect(run.source).toBe("video");
-  if (process.env.CV07_EXPECTED_REPS !== undefined) {
-    expect(run.rep_count).toBe(Number(process.env.CV07_EXPECTED_REPS));
-  } else if (!process.env.CV07_TEST_VIDEO) {
-    expect(run.rep_count).toBe(0);
-    expect(run.assessable_ms).toBe(0);
-  }
-  expect(run.model.name).toContain("MediaPipe");
-  expect(run.media.sampled_frames).toBeGreaterThan(5);
+  await expect(page.getByText(/Inference [0-9]+ fps/)).toBeVisible({timeout:60000});
+  if(process.env.CV07_EXPECTED_REPS || !process.env.CV07_TEST_VIDEO)
+    await expect(page.locator(".metric").first()).toHaveText(process.env.CV07_EXPECTED_REPS??"0");
+  if(!process.env.CV07_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
+  expect(sent).toEqual([]);
   await expect(page.getByText("Prerecorded clip")).toBeVisible();
   await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
   await page.getByRole("button", { name: "Play" }).click();
@@ -146,5 +147,5 @@ test("prerecorded bytes reach CPU model and the same-origin review", async ({ pa
   await expect.poll(() => page.locator("video").evaluate(video => video.currentTime)).toBeGreaterThan(0);
   await page.getByRole("button", { name: "Delete session", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
-  await expect(page.locator("video")).toHaveCount(0);
+  await expect(page.locator("video[src]")).toHaveCount(0);
 });

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { correctSession, createSession, deleteSession, getMetrics } from "./api";
+import { analyzeFile } from "./inference";
+import Camera from "./Camera";
+import { Analyzer, type Frame } from "./pose";
+import demo from "../fixtures/demo.json";
 import type { Run, Session, Smoothing } from "./api";
 import { copy, errorCopy } from "./content";
 import Review from "./Review";
@@ -18,7 +21,8 @@ function App() {
   const [smoothing, setSmoothing] = useState<Smoothing>("ema");
   const [working, setWorking] = useState<"demo" | "video" | null>(null);
   const [active, setActive] = useState<Active | null>(null);
-  const [locked, setLocked] = useState(false);
+  const locked = false;
+  const [cameraBusy,setCameraBusy]=useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -57,16 +61,23 @@ function App() {
     const controller = new AbortController();
     pending.current = controller;
     setWorking(video ? "video" : "demo");
-    let created: Session | undefined;
+
     try {
-      created = await createSession(video, smoothing, controller.signal);
-      const run = await getMetrics(created.id, controller.signal);
-      setActive({ run, session: created, url: video ? URL.createObjectURL(video) : null });
+      let run:Run;
+      if (video) run = await analyzeFile(video,smoothing,controller.signal);
+      else {
+        const analyzer=new Analyzer(1,smoothing);
+        for (const frame of demo as Frame[]) analyzer.step(frame);
+        run={...analyzer.finish(6000), source:"demo", correction:null, model:null, media:{width:1,height:1}};
+      }
+      controller.signal.throwIfAborted();
+      setActive({run,session:{id:crypto.randomUUID(),correction:null,expires_in_seconds:1800},
+        url:video?URL.createObjectURL(video):null});
       setFile(null);
       setConsent(false);
       setMessage(copy("done"));
     } catch (problem) {
-      if (created) void deleteSession(created.id).catch(() => undefined);
+
       if (controller.signal.aborted) setMessage(copy("canceled"));
       else setError(failure(problem));
     } finally {
@@ -75,43 +86,15 @@ function App() {
     }
   }
 
-  async function correct(count: number | null) {
-    if (!active || locked) return;
-    setLocked(true);
-    setError("");
-    setMessage("");
-    try {
-      const result = await correctSession(active.session.id, count);
-      setActive(current => current?.session.id === result.id
-        ? { ...current, session: result, run: { ...current.run, correction: result.correction } } : current);
-      setMessage(copy(count === null ? "cleared" : "saved"));
-    } catch (problem) {
-      setError(failure(problem));
-    } finally {
-      setLocked(false);
-    }
+  function correct(count:number|null) {
+    if(count!==null && (!Number.isInteger(count)||count<0||count>100)) {setError(copy("invalid_correction"));return;}
+    setActive(current=>current?{...current,run:{...current.run,correction:count}}:null);
+    setMessage(copy(count===null?"cleared":"saved"));
   }
-
-  async function remove() {
-    if (!active || locked) return;
-    setLocked(true);
-    setError("");
-    setMessage("");
-    try {
-      await deleteSession(active.session.id);
-      restoreFocus.current = true;
-      setActive(null);
-      setMessage(copy("deleted"));
-    } catch (problem) {
-      if (problem instanceof Error && problem.message === "session_missing") {
-        restoreFocus.current = true;
-        setActive(null);
-        setMessage(copy("expired"));
-      } else setError(failure(problem));
-    } finally {
-      dialog.current?.close();
-      setLocked(false);
-    }
+  function remove() {
+    dialog.current?.close();
+    restoreFocus.current=true;
+    setActive(null);setMessage(copy("deleted"));
   }
 
   return <>
@@ -128,9 +111,11 @@ function App() {
       </div>
       {active ? <Review key={active.session.id} run={active.run} url={active.url} locked={locked}
         onCorrect={value => void correct(value)} onDelete={() => dialog.current?.showModal()} /> :
-        <section className="panel intake">
+        <>
+          {!working && <Camera mode={smoothing} onBusy={setCameraBusy} />}
+          <section className="panel intake">
           <div className="intake-copy"><h2>{copy("emptyTitle")}</h2><p>{copy("emptyDescription")}</p>
-            <button type="button" className="secondary" onClick={() => void load(null)} disabled={working !== null}>
+            <button type="button" className="secondary" onClick={() => void load(null)} disabled={cameraBusy || working !== null}>
               {copy(working === "demo" ? "sampleWorking" : "demo")}
             </button></div>
           <form onSubmit={event => {
@@ -140,17 +125,17 @@ function App() {
             <h2>{copy("uploadTitle")}</h2>
             <label>{copy("file")}<input ref={choose} type="file" accept=".mp4,.webm,video/mp4,video/webm"
               aria-describedby="file-help" onChange={event => setFile(event.currentTarget.files?.[0] ?? null)}
-              disabled={working !== null} required /></label>
+              disabled={cameraBusy || working !== null} required /></label>
             <p id="file-help" className="muted small">{copy("uploadHelp")}</p>
-            <label>{copy("smoothing")}<select value={smoothing} disabled={working !== null}
+            <label>{copy("smoothing")}<select value={smoothing} disabled={cameraBusy || working !== null}
               onChange={event => setSmoothing(event.currentTarget.value as Smoothing)}>
               {(["ema", "median", "off"] as const).map(mode => <option key={mode} value={mode}>{copy(mode)}</option>)}
             </select></label>
-            <label className="consent"><input type="checkbox" checked={consent} disabled={working !== null}
+            <label className="consent"><input type="checkbox" checked={consent} disabled={cameraBusy || working !== null}
               onChange={event => setConsent(event.currentTarget.checked)} required />{copy("consent")}</label>
             <p className="muted small">{copy("storage")}</p>
             <div className="form-actions">
-              <button className="primary" type="submit" disabled={!file || !consent || working !== null}>
+              <button className="primary" type="submit" disabled={cameraBusy || !file || !consent || working !== null}>
                 {copy(working === "video" ? "working" : "analyze")}
               </button>
               {working && <button type="button" className="secondary" onClick={() => pending.current?.abort()}>
@@ -158,7 +143,7 @@ function App() {
               </button>}
             </div>
           </form>
-        </section>}
+        </section></>}
       <details className="method"><summary>{copy("method")}</summary><p className="muted">{copy("methodBody")}</p></details>
       <footer>{copy("footnote")}</footer>
       <dialog ref={dialog} aria-labelledby="delete-title" onCancel={event => { if (locked) event.preventDefault(); }}>

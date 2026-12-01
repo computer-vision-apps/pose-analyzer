@@ -1,0 +1,93 @@
+import { useEffect,useRef,useState } from "react";
+import { detector, bestSide } from "./inference";
+import { Analyzer } from "./pose";
+import { copy } from "./content";
+import type { Sample,Smoothing } from "./api";
+
+export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolean)=>void}) {
+  const video=useRef<HTMLVideoElement>(null), pending=useRef<AbortController|null>(null);
+  const [busy,setBusy]=useState(false),[on,setOn]=useState(false),[message,setMessage]=useState("");
+  const [sample,setSample]=useState<Sample>(),[count,setCount]=useState(0),[fps,setFps]=useState([0,0]);
+  useEffect(()=>()=>pending.current?.abort(),[]);
+  function stop() {pending.current?.abort();}
+  async function start() {
+    if(pending.current || !video.current) return;
+    const ctl=new AbortController(), target=video.current;
+    pending.current=ctl;setBusy(true);onBusy(true);setCount(0);setSample(undefined);setFps([0,0]);
+    setMessage(copy("cameraPrompt"));
+    let stream:MediaStream|undefined, worker:ReturnType<typeof detector>|undefined;
+    let callback=0, deadline=0;
+    function release() {
+      clearTimeout(deadline);
+      stream?.getTracks().forEach(t=>t.stop());target.srcObject=null;
+      target.cancelVideoFrameCallback?.(callback);worker?.close();
+    }
+    ctl.signal.addEventListener("abort",release,{once:true});
+    try {
+      if(!navigator.mediaDevices?.getUserMedia || !target.requestVideoFrameCallback) throw Error("cameraMissing");
+      stream=await new Promise<MediaStream>((resolve,reject)=>{
+        const cancel=()=>reject(new Error("canceled"));
+        ctl.signal.addEventListener("abort",cancel,{once:true});
+        navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480}},audio:false}).then(result=>{
+          ctl.signal.removeEventListener("abort",cancel);
+          if(ctl.signal.aborted) result.getTracks().forEach(track=>track.stop());
+          else resolve(result);
+        },reject);
+      });
+      ctl.signal.throwIfAborted();
+      target.srcObject=stream;await target.play();setOn(true);setMessage(copy("cameraLoading"));
+      worker=detector(ctl.signal);await worker.ready();
+      const aspect=target.videoWidth/target.videoHeight,analyzer=new Analyzer(aspect,mode);
+      setMessage(copy("cameraOn"));
+      await new Promise<void>((resolve,reject)=>{
+        const track=stream!.getVideoTracks()[0];
+        if (track.readyState==="ended") {reject(Error("cameraMissing"));return;}
+        deadline=window.setTimeout(resolve,60000);
+        track.onended=()=>reject(Error("cameraMissing"));
+        ctl.signal.addEventListener("abort",()=>resolve(),{once:true});
+        ctl.signal.throwIfAborted();
+        let side:number|undefined, first:number|undefined, previous=-1, frames=0, cost=0;
+        let startFrames=0;
+        async function tick(_now:number,meta:VideoFrameCallbackMetadata) {
+          try {
+            ctl.signal.throwIfAborted();
+            if(first===undefined) {first=meta.mediaTime;startFrames=meta.presentedFrames;}
+            const ms=Math.round((meta.mediaTime-first)*1000);
+            if(ms>=60000) {resolve();return;}
+            if(ms>previous) {
+              const row=await worker!.frame(target,ms);
+              ctl.signal.throwIfAborted();
+              const choice=side??bestSide([row],aspect);
+              const s=analyzer.step(row.sides[choice]);
+              if(s.reason==="assessable") side=choice;
+              setSample(s);setCount(analyzer.cycle.reps.length);
+              frames++;cost+=row.inferenceMs;previous=ms;
+              setFps([ms>0?(meta.presentedFrames-startFrames)*1000/ms:0,1000*frames/cost]);
+            }
+            callback=target.requestVideoFrameCallback(tick);
+          } catch(err) {reject(err);}
+        }
+        callback=target.requestVideoFrameCallback(tick);
+      });
+      setMessage(copy("cameraStopped"));
+    } catch(e) {
+      const name=e instanceof Error?e.name:"";
+      setMessage(copy(ctl.signal.aborted?"cameraStopped":name==="NotAllowedError"?"cameraDenied":
+        name==="NotReadableError"?"cameraUsed":name==="NotFoundError" || (e instanceof Error&&e.message==="cameraMissing")?
+        "cameraMissing":"model_unavailable"));
+    } finally {
+      release();ctl.abort();pending.current=null;setOn(false);setBusy(false);onBusy(false);
+    }
+  }
+  return <section className="panel camera"><h2>{copy("camera")}</h2>
+    <p>{copy("cameraHelp")}</p>
+    <button className="primary" onClick={busy?stop:()=>void start()}>{copy(busy?"stopCamera":"startCamera")}</button>
+    <p aria-live="polite">{message}</p>
+    <div hidden={!on} className="camera-stage"><video ref={video} playsInline muted />
+    {sample?.overlay && <svg aria-hidden="true" viewBox="0 0 1 1" preserveAspectRatio="none"><polyline
+      fill="none" stroke="#6fe4c0" strokeWidth=".009" points={sample.overlay.map(p=>p.join(",")).join(" ")} /></svg>}</div>
+    {on && <><strong aria-live="polite">{copy("liveCount",{count})}</strong>
+      <p>{sample?.reason==="assessable"?copy("liveAngles",{knee:Math.round(sample.knee!),hip:Math.round(sample.hip!)}):copy("unknown")}</p>
+      <p>{copy("rates",{camera:Math.round(fps[0]),inference:Math.round(fps[1])})}</p></>}
+  </section>;
+}

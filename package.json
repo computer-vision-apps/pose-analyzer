@@ -6,12 +6,15 @@
     "node": "^22.13.0 || >=24"
   },
   "scripts": {
-    "build": "tsc --noEmit && vite build",
+    "build": "npm run build:static",
     "test:web": "playwright test",
     "test": "vitest run",
-    "lint": "eslint web tests"
+    "lint": "eslint web tests",
+    "build:static": "tsc --noEmit && vite build && node tools/static-assets.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 5180 --strictPort"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.2.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
