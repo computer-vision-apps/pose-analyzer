@@ -1,5 +1,5 @@
 export type Smoothing = "off" | "ema" | "median";
-export type Reason = "assessable" | "missing_joints" | "low_visibility" | "invalid_geometry" | "invalid_joints" | "sampling_gap";
+export type Reason = "assessable" | "missing_joints" | "low_visibility" | "invalid_geometry" | "invalid_joints" | "sampling_gap" | "frontal_view";
 export type Sample = {
   ms: number;
   knee: number | null;

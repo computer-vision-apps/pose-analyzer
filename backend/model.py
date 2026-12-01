@@ -6,6 +6,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from urllib.request import urlopen
 
+from backend.definition import SQUAT
 from backend.pose import JOINTS, Frame, Point
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -22,7 +23,7 @@ MODEL = {
     "detection_threshold": 0.5, "presence_threshold": 0.5, "tracking_threshold": 0.5,
     "model_card": "https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf",
 }
-INDICES = {"left": (11, 23, 25, 27), "right": (12, 24, 26, 28)}
+INDICES = {side: SQUAT[side] for side in ("left", "right")}
 
 
 class ModelUnavailable(Exception):

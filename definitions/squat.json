@@ -1,0 +1,31 @@
+{
+  "id": "squat-1",
+  "joints": [
+    "shoulder",
+    "hip",
+    "knee",
+    "ankle"
+  ],
+  "left": [
+    11,
+    23,
+    25,
+    27
+  ],
+  "right": [
+    12,
+    24,
+    26,
+    28
+  ],
+  "standing": 160,
+  "extended": 150,
+  "descent": 145,
+  "bottom": 105,
+  "flexed": 125,
+  "ascent": 120,
+  "anchorMs": 150,
+  "holdMs": 100,
+  "minMs": 500,
+  "maxMs": 8000
+}

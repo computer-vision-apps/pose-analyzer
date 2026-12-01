@@ -6,7 +6,9 @@ from math import acos, degrees, exp, hypot, isfinite
 from statistics import median
 from typing import Iterable, Literal, TypedDict
 
-JOINTS = ("shoulder", "hip", "knee", "ankle")
+from backend.definition import SQUAT
+
+JOINTS = tuple(SQUAT["joints"])
 MAX_GAP_MS = 250
 MIN_VISIBILITY = 0.60
 Smoothing = Literal["off", "ema", "median"]
@@ -93,7 +95,8 @@ class LandmarkFilter:
 class Squat:
     """A cycle needs a fresh standing anchor and a continuous valid bottom."""
 
-    def __init__(self):
+    def __init__(self, definition=SQUAT):
+        self.rules = definition
         self.state = "seeking_up"
         self.standing_since: int | None = None
         self.started = 0
@@ -108,38 +111,39 @@ class Squat:
         self.risen = False
 
     def step(self, ms: int, knee: float, hip: float) -> None:
-        standing = knee >= 160 and hip >= 150
+        d = self.rules
+        standing = knee >= d["standing"] and hip >= d["extended"]
         if self.state == "seeking_up":
             if not standing:
                 self.standing_since = None
             elif self.standing_since is None:
                 self.standing_since = ms
-            elif ms - self.standing_since >= 150:
+            elif ms - self.standing_since >= d["anchorMs"]:
                 self.state = "up"
         elif self.state == "up":
-            if knee <= 145:
+            if knee <= d["descent"]:
                 self.started = ms
                 self.state = "descending"
-        elif ms - self.started > 8000:
+        elif ms - self.started > d["maxMs"]:
             self.reset()
         elif standing:
-            if self.risen and self.bottom is not None and ms - self.started >= 500:
+            if self.risen and self.bottom is not None and ms - self.started >= d["minMs"]:
                 self.reps.append({"start_ms": self.started, "bottom_ms": self.bottom, "end_ms": ms})
             self.reset()
             self.standing_since = ms
-        elif self.state == "descending" and knee <= 105 and hip <= 125:
+        elif self.state == "descending" and knee <= d["bottom"] and hip <= d["flexed"]:
             self.state = "down"
             self.bottom = ms
-        elif self.state == "down" and knee >= 120:
-            if self.bottom is not None and ms - self.bottom >= 100:
+        elif self.state == "down" and knee >= d["ascent"]:
+            if self.bottom is not None and ms - self.bottom >= d["holdMs"]:
                 self.state = "ascending"
                 self.risen = True
             else:
                 self.state = "descending"
                 self.bottom = None
-        elif self.state == "ascending" and knee <= 105:
+        elif self.state == "ascending" and knee <= d["bottom"]:
             self.state = "down"
-            self.bottom = ms if hip <= 125 else None
+            self.bottom = ms if hip <= d["flexed"] else None
             self.risen = False
 
 
@@ -198,7 +202,7 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         previous, previous_reason = ms, reason
     cover_until(duration_ms)
     return {
-        "algorithm": "squat-1", "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
+        "algorithm": SQUAT["id"], "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
         "reps": squat.reps, "samples": samples, "quality_windows": windows, "transitions": transitions,
         "assessable_ms": sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable"),
     }

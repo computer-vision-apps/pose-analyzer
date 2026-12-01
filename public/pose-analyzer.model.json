@@ -100,7 +100,8 @@
       "analysis_failed": "The local video analyzer failed. Try a supported clip.",
       "invalid_correction": "Enter a whole number from 0 to 100.",
       "playbackError": "This browser could not play the clip. Session measurements are still available.",
-      "footnote": "Illustrative exercise measurements. For descriptive review only."
+      "footnote": "Illustrative exercise measurements. For descriptive review only.",
+      "frontal_view": "Turn sideways so the near hip and knee stay visible."
     }
   }
 }
