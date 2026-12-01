@@ -27,3 +27,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx --no-install playwright install --with-deps chromium
+      - run: npm run test:web -- --grep-invert "health, owner-scoped API"
+        env:
+          POSE_STATIC: '1'

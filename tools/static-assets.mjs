@@ -24,3 +24,8 @@ const hashes=JSON.parse(await readFile("definitions/web-assets.json","utf8"));
 for (const [name,hash] of Object.entries(hashes)) {
   await copyVerified(name,await readFile(join("node_modules/@mediapipe/tasks-vision/wasm",name)),hash);
 }
+
+const hosts=JSON.parse(await readFile("vercel.json","utf8"));
+await writeFile("dist/_headers","/*\n"+hosts.headers[0].headers.map(h=>"  "+h.key+": "+h.value).join("\n")+"\n");
+await writeFile("dist/.nojekyll","");
+await writeFile(join(directory,"LICENSE.txt"),await readFile("licenses/MediaPipe-Apache-2.0.txt"));

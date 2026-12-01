@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 
 const root = "/api/v1/pose-sessions";
 const key = "a".repeat(64);
-const mediaPath = process.env.CV07_TEST_VIDEO ?? ".local/blank.mp4";
+const mediaPath = process.env.CV07_TEST_VIDEO ?? "fixtures/blank.mp4";
 
 test("health, owner-scoped API, validated correction, deletion and local boundary", async ({ request }) => {
   const health = await request.get("/health/live");
