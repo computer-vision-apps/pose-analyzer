@@ -147,10 +147,11 @@ class Squat:
             self.risen = False
 
 
-def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, smoothing: Smoothing = "ema") -> dict:
+def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, smoothing: Smoothing = "ema",
+            rules: dict = SQUAT, frontal_ms: set[int] | None = None) -> dict:
     if duration_ms < 1 or not isfinite(aspect) or aspect <= 0 or smoothing not in ("off", "ema", "median"):
         raise ValueError("Invalid analysis parameters")
-    squat = Squat()
+    squat = Squat(rules)
     landmarks = LandmarkFilter(smoothing)
     samples, transitions = [], []
     windows: list[Window] = []
@@ -183,6 +184,8 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
             squat.reset()
             landmarks.reset()
         knee, hip, confidence, reason = measure(frame, aspect)
+        if reason == "assessable" and frontal_ms and ms in frontal_ms:
+            knee, hip, reason = None, None, "frontal_view"
         if reason == "assessable":
             frame = landmarks.apply(frame)
             knee, hip, _, reason = measure(frame, aspect)

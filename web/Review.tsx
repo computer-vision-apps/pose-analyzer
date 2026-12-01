@@ -1,3 +1,4 @@
+import { cues } from "./calibration";
 import { useEffect, useRef, useState } from "react";
 import type { Run } from "./api";
 import { copy, seconds } from "./content";
@@ -49,6 +50,10 @@ function Angles({ run, ms }: { run: Run; ms: number }) {
   </section>;
 }
 
+function repCue(run:Run,rep:Run["reps"][number]) {
+  const cue=cues(run.samples,rep);
+  return cue?copy("cue",cue):null;
+}
 function Quality({ run, onSeek }: { run: Run; onSeek: (ms: number) => void }) {
   const gaps = run.quality_windows.filter(window => window.reason !== "assessable");
   return <section className="panel">
@@ -66,6 +71,7 @@ function Quality({ run, onSeek }: { run: Run; onSeek: (ms: number) => void }) {
         <button type="button" className="jump" onClick={() => onSeek(rep.bottom_ms)}>
           {copy("repRange", { number: index + 1, start: seconds(rep.start_ms), end: seconds(rep.end_ms) })}
         </button>
+        <span>{repCue(run,rep)}</span>
       </li>)}</ul>}
   </section>;
 }

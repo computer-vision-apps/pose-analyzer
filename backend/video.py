@@ -5,12 +5,14 @@ from contextlib import nullcontext
 from math import ceil
 from time import perf_counter
 
+from backend.definition import SQUAT
 from backend.model import INDICES, MODEL, Landmarker
 from backend.pose import Frame, Smoothing, analyze, measure
+from backend.view import frontal
 
 MAX_BYTES = 24 * 1024 * 1024
-MAX_DURATION_MS = 30_000
-MAX_DECODED_FRAMES = 1800
+MAX_DURATION_MS = 60_000
+MAX_DECODED_FRAMES = 3600
 MAX_OUTPUT_BYTES = 768 * 1024
 MAX_WORK_SECONDS = 60
 MAX_INPUT_EDGE = 1920
@@ -110,7 +112,7 @@ def decode(container, stream, detector):
     return sides, times, previous, index
 
 
-def analyze_video(data: bytes, smoothing: Smoothing, detector=None) -> dict:
+def analyze_video(data: bytes, smoothing: Smoothing, detector=None, rules=SQUAT) -> dict:
     if not data or len(data) > MAX_BYTES:
         raise VideoError("video_limits")
     media_type = container_format(data)
@@ -138,7 +140,8 @@ def analyze_video(data: bytes, smoothing: Smoothing, detector=None) -> dict:
                    if reason == "assessable")
 
     selected = max(sides, key=quality)
-    result = analyze(sides[selected], duration_ms, aspect=aspect, smoothing=smoothing)
+    frontal_ms = {left.ms for left, right in zip(sides["left"], sides["right"], strict=True) if frontal(left, right, aspect)}
+    result = analyze(sides[selected], duration_ms, aspect=aspect, smoothing=smoothing, rules=rules, frontal_ms=frontal_ms)
     result.update(model=MODEL, source="video", media={
         "width": width, "height": height, "side": selected if result["assessable_ms"] else None,
         "decoded_frames": decoded_frames, "sampled_frames": len(times), "nominal_fps": round(fps, 3),

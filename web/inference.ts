@@ -1,3 +1,4 @@
+import { frontal } from "./calibration";
 import { Analyzer, measure, squat, type Frame, type Rules } from "./pose";
 import type { Run, Smoothing } from "./api";
 
@@ -57,7 +58,7 @@ export function bestSide(rows:Detection[],aspect:number) {
 export function replay(rows:Detection[],width:number,height:number,duration:number,mode:Smoothing,rules:Rules=squat) {
   const aspect=width/height, side=bestSide(rows,aspect);
   const analyzer=new Analyzer(aspect,mode,rules);
-  for (const row of rows) analyzer.step(row.sides[side]);
+  for (const row of rows) analyzer.step(row.sides[side],frontal(row.sides,aspect));
   return {...analyzer.finish(duration),source:"video" as const,media:{width,height},correction:null,
     model:{name:"MediaPipe BlazePose GHUM Lite"}, inference_fps:rows.length*1000/rows.reduce((s,r)=>s+r.inferenceMs,0)};
 }

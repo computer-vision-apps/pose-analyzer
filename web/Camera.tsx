@@ -1,19 +1,22 @@
+import { calibrate,cues,frontal,rulesFor,type Calibration } from "./calibration";
 import { useEffect,useRef,useState } from "react";
 import { detector, bestSide } from "./inference";
 import { Analyzer } from "./pose";
 import { copy } from "./content";
 import type { Sample,Smoothing } from "./api";
 
-export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolean)=>void}) {
+export default function Camera({mode,onBusy,calibration,onCalibration}:{mode:Smoothing;onBusy:(busy:boolean)=>void;
+  calibration:Calibration|null;onCalibration:(c:Calibration|null)=>boolean}) {
   const video=useRef<HTMLVideoElement>(null), pending=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState(false),[on,setOn]=useState(false),[message,setMessage]=useState("");
   const [sample,setSample]=useState<Sample>(),[count,setCount]=useState(0),[fps,setFps]=useState([0,0]);
+  const [lastCue,setLastCue]=useState("");
   useEffect(()=>()=>pending.current?.abort(),[]);
   function stop() {pending.current?.abort();}
-  async function start() {
+  async function start(practice=false) {
     if(pending.current || !video.current) return;
     const ctl=new AbortController(), target=video.current;
-    pending.current=ctl;setBusy(true);onBusy(true);setCount(0);setSample(undefined);setFps([0,0]);
+    pending.current=ctl;setBusy(true);onBusy(true);setCount(0);setSample(undefined);setFps([0,0]);setLastCue("");
     setMessage(copy("cameraPrompt"));
     let stream:MediaStream|undefined, worker:ReturnType<typeof detector>|undefined;
     let callback=0, deadline=0;
@@ -37,12 +40,12 @@ export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolea
       ctl.signal.throwIfAborted();
       target.srcObject=stream;await target.play();setOn(true);setMessage(copy("cameraLoading"));
       worker=detector(ctl.signal);await worker.ready();
-      const aspect=target.videoWidth/target.videoHeight,analyzer=new Analyzer(aspect,mode);
-      setMessage(copy("cameraOn"));
+      const aspect=target.videoWidth/target.videoHeight,analyzer=new Analyzer(aspect,mode,rulesFor(practice?null:calibration));
+      setMessage(copy(practice?"calStand":"cameraOn"));
       await new Promise<void>((resolve,reject)=>{
         const track=stream!.getVideoTracks()[0];
         if (track.readyState==="ended") {reject(Error("cameraMissing"));return;}
-        deadline=window.setTimeout(resolve,60000);
+        deadline=window.setTimeout(resolve,practice?9000:60000);
         track.onended=()=>reject(Error("cameraMissing"));
         ctl.signal.addEventListener("abort",()=>resolve(),{once:true});
         ctl.signal.throwIfAborted();
@@ -53,13 +56,19 @@ export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolea
             ctl.signal.throwIfAborted();
             if(first===undefined) {first=meta.mediaTime;startFrames=meta.presentedFrames;}
             const ms=Math.round((meta.mediaTime-first)*1000);
-            if(ms>=60000) {resolve();return;}
+            if(ms>=(practice?5000:60000)) {resolve();return;}
             if(ms>previous) {
               const row=await worker!.frame(target,ms);
               ctl.signal.throwIfAborted();
               const choice=side??bestSide([row],aspect);
-              const s=analyzer.step(row.sides[choice]);
+              const s=analyzer.step(row.sides[choice],frontal(row.sides,aspect));
               if(s.reason==="assessable") side=choice;
+              if(practice && ms>=2000) setMessage(copy("calMove"));
+              const last=analyzer.cycle.reps.at(-1);
+              if(last?.end_ms===ms) {
+                const cue=cues(analyzer.samples,last);
+                if(cue) setLastCue(copy("cue",cue));
+              }
               setSample(s);setCount(analyzer.cycle.reps.length);
               frames++;cost+=row.inferenceMs;previous=ms;
               setFps([ms>0?(meta.presentedFrames-startFrames)*1000/ms:0,1000*frames/cost]);
@@ -69,7 +78,10 @@ export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolea
         }
         callback=target.requestVideoFrameCallback(tick);
       });
-      setMessage(copy("cameraStopped"));
+      if(practice && !ctl.signal.aborted) {
+        const result=calibrate(analyzer.samples);
+        setMessage(copy(!result?"calFailed":onCalibration(result)?"calSaved":"calMemory"));
+      } else setMessage(copy("cameraStopped"));
     } catch(e) {
       const name=e instanceof Error?e.name:"";
       setMessage(copy(ctl.signal.aborted?"cameraStopped":name==="NotAllowedError"?"cameraDenied":
@@ -82,12 +94,17 @@ export default function Camera({mode,onBusy}:{mode:Smoothing;onBusy:(busy:boolea
   return <section className="panel camera"><h2>{copy("camera")}</h2>
     <p>{copy("cameraHelp")}</p>
     <button className="primary" onClick={busy?stop:()=>void start()}>{copy(busy?"stopCamera":"startCamera")}</button>
+    {!busy && <button className="secondary" onClick={()=>void start(true)}>{copy("calibrate")}</button>}
+    {calibration && !busy && <><p>{copy("calValues",calibration)}</p><button className="secondary"
+      onClick={()=>setMessage(copy(onCalibration(null)?"calReset":"calResetFailed"))}>{copy("resetCalibration")}</button></>}
     <p aria-live="polite">{message}</p>
     <div hidden={!on} className="camera-stage"><video ref={video} playsInline muted />
     {sample?.overlay && <svg aria-hidden="true" viewBox="0 0 1 1" preserveAspectRatio="none"><polyline
       fill="none" stroke="#6fe4c0" strokeWidth=".009" points={sample.overlay.map(p=>p.join(",")).join(" ")} /></svg>}</div>
     {on && <><strong aria-live="polite">{copy("liveCount",{count})}</strong>
       <p>{sample?.reason==="assessable"?copy("liveAngles",{knee:Math.round(sample.knee!),hip:Math.round(sample.hip!)}):copy("unknown")}</p>
+      {sample?.reason==="frontal_view" && <p>{copy("frontal_view")}</p>}
+      {lastCue && <p>{lastCue}</p>}
       <p>{copy("rates",{camera:Math.round(fps[0]),inference:Math.round(fps[1])})}</p></>}
   </section>;
 }

@@ -116,7 +116,18 @@
       "liveCount": "Estimated reps · {count}",
       "liveAngles": "Knee {knee}° · Hip {hip}°",
       "rates": "Camera {camera} fps · Inference {inference} fps",
-      "fileFps": "Inference {fps} fps"
+      "fileFps": "Inference {fps} fps",
+      "calibrate": "Calibrate camera",
+      "calStand": "Camera on · stand still for two seconds.",
+      "calMove": "Do one slow squat and return to standing.",
+      "calSaved": "Calibration saved on this device.",
+      "calMemory": "Calibration applies in this tab. Browser storage is unavailable.",
+      "calResetFailed": "Defaults apply in this tab. Clear site data to remove saved calibration.",
+      "calFailed": "Calibration needs two seconds standing and one visible squat. Retry from a side view.",
+      "calValues": "Personal thresholds · standing {standing}° · bottom {bottom}°",
+      "resetCalibration": "Reset calibration",
+      "calReset": "Default thresholds restored.",
+      "cue": "Descent {descent} s · ascent {ascent} s · minimum knee angle {depth}°"
     }
   }
 }

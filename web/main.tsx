@@ -1,3 +1,4 @@
+import { readCalibration,saveCalibration,rulesFor,type Calibration } from "./calibration";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { analyzeFile } from "./inference";
@@ -21,6 +22,8 @@ function App() {
   const [smoothing, setSmoothing] = useState<Smoothing>("ema");
   const [working, setWorking] = useState<"demo" | "video" | null>(null);
   const [active, setActive] = useState<Active | null>(null);
+  const [calibration,setCalibration]=useState<Calibration|null>(readCalibration);
+  function updateCalibration(c:Calibration|null) {setCalibration(c);return saveCalibration(c);}
   const locked = false;
   const [cameraBusy,setCameraBusy]=useState(false);
   const [message, setMessage] = useState("");
@@ -64,7 +67,7 @@ function App() {
 
     try {
       let run:Run;
-      if (video) run = await analyzeFile(video,smoothing,controller.signal);
+      if (video) run = await analyzeFile(video,smoothing,controller.signal,rulesFor(calibration));
       else {
         const analyzer=new Analyzer(1,smoothing);
         for (const frame of demo as Frame[]) analyzer.step(frame);
@@ -112,7 +115,7 @@ function App() {
       {active ? <Review key={active.session.id} run={active.run} url={active.url} locked={locked}
         onCorrect={value => void correct(value)} onDelete={() => dialog.current?.showModal()} /> :
         <>
-          {!working && <Camera mode={smoothing} onBusy={setCameraBusy} />}
+          {!working && <Camera calibration={calibration} onCalibration={updateCalibration} mode={smoothing} onBusy={setCameraBusy} />}
           <section className="panel intake">
           <div className="intake-copy"><h2>{copy("emptyTitle")}</h2><p>{copy("emptyDescription")}</p>
             <button type="button" className="secondary" onClick={() => void load(null)} disabled={cameraBusy || working !== null}>
