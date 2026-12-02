@@ -4,7 +4,7 @@ from collections import deque
 from dataclasses import dataclass
 from math import acos, degrees, exp, hypot, isfinite
 from statistics import median
-from typing import Iterable, Literal, TypedDict
+from typing import Iterable, Literal, Sequence, TypedDict
 
 from backend.definition import SQUAT
 
@@ -38,10 +38,12 @@ def angle(a: Point, b: Point, c: Point, aspect: float = 1.0) -> float | None:
     return degrees(acos(max(-1.0, min(1.0, dot))))
 
 
-def measure(frame: Frame, aspect: float) -> tuple[float | None, float | None, float, str]:
-    if any(name not in frame.joints for name in JOINTS):
+def measure(
+    frame: Frame, aspect: float, joints: Sequence[str] = JOINTS
+) -> tuple[float | None, float | None, float, str]:
+    if any(name not in frame.joints for name in joints):
         return None, None, 0.0, "missing_joints"
-    points = [frame.joints[name] for name in JOINTS]
+    points = [frame.joints[name] for name in joints]
     if any(not (0 <= p.confidence <= 1) or not all(map(isfinite, (p.x, p.y))) for p in points):
         return None, None, 0.0, "invalid_joints"
     confidence = min(p.confidence for p in points)
@@ -76,8 +78,8 @@ class Filter:
 
 
 class LandmarkFilter:
-    def __init__(self, mode: Smoothing):
-        self.axes = {name: (Filter(mode), Filter(mode)) for name in JOINTS}
+    def __init__(self, mode: Smoothing, joints: Sequence[str] = JOINTS):
+        self.axes = {name: (Filter(mode), Filter(mode)) for name in joints}
 
     def reset(self) -> None:
         for x, y in self.axes.values():
@@ -152,7 +154,8 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
     if duration_ms < 1 or not isfinite(aspect) or aspect <= 0 or smoothing not in ("off", "ema", "median"):
         raise ValueError("Invalid analysis parameters")
     squat = Squat(rules)
-    landmarks = LandmarkFilter(smoothing)
+    joints = rules["joints"]
+    landmarks = LandmarkFilter(smoothing, joints)
     samples, transitions = [], []
     windows: list[Window] = []
     previous: int | None = None
@@ -183,12 +186,12 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         if previous is not None and ms - previous > MAX_GAP_MS:
             squat.reset()
             landmarks.reset()
-        knee, hip, confidence, reason = measure(frame, aspect)
+        knee, hip, confidence, reason = measure(frame, aspect, joints)
         if reason == "assessable" and frontal_ms and ms in frontal_ms:
             knee, hip, reason = None, None, "frontal_view"
         if reason == "assessable":
             frame = landmarks.apply(frame)
-            knee, hip, _, reason = measure(frame, aspect)
+            knee, hip, _, reason = measure(frame, aspect, joints)
         if knee is None or hip is None:
             squat.reset()
             landmarks.reset()
@@ -199,13 +202,13 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         samples.append({
             "ms": ms, "knee": None if knee is None else round(knee, 2), "hip": None if hip is None else round(hip, 2),
             "confidence": round(confidence, 3), "reason": reason, "state": squat.state,
-            "overlay": [[round(p.x, 4), round(p.y, 4)] for p in (frame.joints[name] for name in JOINTS)]
+            "overlay": [[round(p.x, 4), round(p.y, 4)] for p in (frame.joints[name] for name in joints)]
             if reason == "assessable" else None,
         })
         previous, previous_reason = ms, reason
     cover_until(duration_ms)
     return {
-        "algorithm": SQUAT["id"], "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
+        "algorithm": rules["id"], "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
         "reps": squat.reps, "samples": samples, "quality_windows": windows, "transitions": transitions,
         "assessable_ms": sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable"),
     }

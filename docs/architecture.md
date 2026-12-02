@@ -1,174 +1,119 @@
-# Exercise Pose & Rep Analyzer architecture
+# Pose Analyzer architecture
 
-[Starting point](#1-starting-point) · [Processing](#2-processing-and-ownership) · [Squat contract](#3-squat-contract) · [API and lifecycle](#4-api-and-lifecycle) · [Review design](#5-review-design) · [Model and data](#6-model-card-and-data-register) · [Evaluation](#7-evaluation-and-evidence) · [Milestones](#8-milestones-and-learning)
+[Processing](#1-processing) · [Components](#2-components) · [Counting](#3-counting-and-calibration) · [Privacy](#4-privacy-and-lifetime) · [API](#5-optional-local-api) · [Development](#6-development-and-checks) · [Verification](#7-verification-record)
 
-## 1. Starting point
-
-This Windows x64 local web app and CLI help one user review authorized footage of one person performing a bodyweight squat. The starter worked on an unborn `main` with no remote. Before edits, liveness returned HTTP 200 and `{"project":"CV-07","status":"ok"}` on port 8070. [Local setup](../README.md) · [Repository rules](../AGENTS.md) · [CV requirements](../../../portfolio_cv_backend_plan/projects/CV-07_POSE.md) · [CV extension](../../../portfolio_cv_backend_plan/02_CV_AGENT_EXTENSION.md) · [Assignment](../../Handoffs/CV-07_POSE_PROMPT.md)
-
-M0–M2 use fixed portable landmarks. M3 adds bounded file decode and pretrained inference. M4 presents local review and deletion. M5 records reproducibility, results and limitations. The first slice supports prerecorded files and a synthetic fixture. Camera capture, native mobile inference, remote accounts and hosting are outside this slice.
-
-## 2. Processing and ownership
+## 1. Processing
 
 ```mermaid
-flowchart LR
-    File["Authorized local clip"]
-    API["Bounded loopback upload or CLI"]
-    Decode["PyAV decode and source timestamps"]
-    Resize["OpenCV RGB resize"]
-    Model["MediaPipe CPU landmark inference"]
-    Judge["Visibility, projected angles, filter and squat FSM"]
-    Demo["Scripted timestamped landmarks"]
-    Result["Counts, quality intervals and angle series"]
-    Review["React review, correction and deletion"]
-    File --> API --> Decode --> Resize --> Model --> Judge --> Result --> Review
-    Demo --> Judge
+flowchart TD
+    Camera["Camera track"] --> Stream["Presented video frames"]
+    File["Local recording"] --> Seek["Seek at 15 samples per second"]
+    Stream --> Detect["One bitmap in flight → worker → two limb chains"]
+    Seek --> Detect
+    Detect --> Gate["View, visibility and continuity"]
+    Gate --> Browser["TypeScript counter"]
+    Browser --> Review["Live readings or playback and review"]
+    Original["Same recording on disk"] --> Native["Optional Python subprocess / PyAV / MediaPipe"]
+    Native --> Reference["Python counter"]
+    Gold["Shared landmark fixtures"] --> Browser
+    Gold --> Reference
 ```
 
-| Module | Public behavior | Ownership |
+The public build is a static React application. The default journey runs without Python. The optional local API and CLI use CPU inference in a bounded child process. Both implementations consume normalized coordinates, image aspect and integer timestamps in milliseconds.
+
+## 2. Components
+
+| Source | Responsibility and contract |
+| --- | --- |
+| [Capture](../web/Camera.tsx) | Requests a video-only stream on a button press, updates on presented frames and stops tracks on exit. Locks the first assessable side for the set. |
+| [File analysis](../web/inference.ts) | Caps size, dimensions and duration, seeks by timestamp and transfers one resized bitmap at a time. Cancel terminates the worker and revokes the local URL. |
+| [Worker](../web/detect.worker.ts) | Loads verified local assets and calls `detectForVideo`. Returns only four landmarks per side and measured inference time. |
+| [Replay](../web/replay.ts) | Selects one side by summed assessable confidence across the recording. Computes events, quality and inference throughput. |
+| [Geometry and state](../web/pose.ts) · [Python reference](../backend/pose.py) | Aspect-corrected angles, smoothing, continuity and complete-cycle counting. Independent implementations share fixtures. |
+| [Playback](../web/Playback.tsx) · [Review](../web/Review.tsx) | Scrubbing, skeleton, chart, table, gap and rep jumps, count correction and deletion. |
+| [Native decode](../backend/video.py) · [subprocess](../backend/process.py) | Checks signatures, codec, dimensions, timestamps, decoded-frame budget and output size. Terminates or reaps the child on failure or cancellation. |
+| [Evaluation](../backend/evaluate.py) · [browser measurement](../tools/measure-browser.mjs) | Separates blind reference annotations from detections, checks matching input hashes, groups paired results. |
+
+## 3. Counting and calibration
+
+A sample consists of a timestamp and a named four-point chain. Each point carries normalized x, y and confidence. The model predicts 33 landmarks. The adapters retain one shoulder, hip, knee and ankle per side. The browser API exposes visibility. The native adapter takes the lower of visibility and presence. Below 0.60 confidence, outside the image, or with a near-zero limb vector, the angle is unavailable.
+
+The [squat definition](../definitions/squat.json) maps MediaPipe indices to two adjacent angles in the chain. Its [schema](../definitions/exercise.schema.json) and runtime guards constrain indices, angle ordering and durations. The rule structure covers a four-joint flexion/extension cycle. A different exercise needs its own definition, labels and evaluation before it can appear in the interface.
+
+The filter operates on coordinates before measuring angles. Its exponential time constant is 90 ms. The median window is 180 ms. An observation gap over 250 ms resets both tracking history and the partial rep. A complete squat needs standing at knee ≥160° and hip ≥150° for 150 ms, descent through 145°, a bottom at knee ≤105° and hip ≤125°, then ascent through 120° after at least 100 ms at the bottom. Returning to standing completes an event lasting 500–8000 ms.
+
+Calibration uses two seconds standing and a slow down-and-up movement. Incomplete, occluded or insufficiently sampled attempts preserve the previous setting. The standing threshold is the standing median minus 8°, limited to 150–170°. The bottom threshold is the minimum knee angle plus 5°, limited to 95–115°. The view check suppresses samples with reliable bilateral landmarks and a mean shoulder/hip width above 0.72 projected torso lengths. These values are engineering heuristics awaiting the paired study. [Calibration and cues](../web/calibration.ts)
+
+An event stores start, first accepted bottom and returned-standing times. Descent and ascent cues split at the earliest minimum measured knee angle. The reviewed integer count stays alongside the estimate. Quality windows cover the full duration, including an unsampled beginning or tail.
+
+## 4. Privacy and lifetime
+
+| Data | Location and lifetime | Control |
 | --- | --- | --- |
-| [Pose](../backend/pose.py) | `analyze(frames, duration_ms, aspect, smoothing)` | Geometry, FSM, angle samples, rep events and windows. Python standard library. |
-| [Media](../backend/video.py), [model](../backend/model.py) | Extract four normalized joints on each side | PyAV timestamps, OpenCV resize and official MediaPipe CPU API. |
-| [Worker](../backend/process.py) | Bounded bytes in, structured result out | Child process, deadlines and cancellation. |
-| [FastAPI](../backend/app.py), [session store](../backend/sessions.py) | Same-origin review API and web build | Session cap, capability, TTL, correction and deletion. |
-| [Review](../web) | File selection, playback, overlay, angles and review | Tab-local capability and object URL. Python owns count semantics. |
+| Camera frames | Browser video track, one worker bitmap at a time | Start explicitly. Stop ends the tracks. No microphone or recording. |
+| Local file | Browser object URL during analysis and review | Cancel or delete releases it. The source file stays on disk. |
+| Browser measurements and reviewed count | Tab memory, up to 30 minutes per file review | Delete the session or close the tab. |
+| Calibration | Two integers in local storage, scoped to this site | Reset calibration or clear site data. |
+| Optional API | Client explicitly supplies bytes to a service reachable only from this computer | Per-session key, memory-only results, 12 sessions, 30-minute expiry, delete endpoint. |
+| Evaluation capture | Private file under `.local/browser`, created only by the measurement command | Remove local captures when the agreed retention period ends. |
 
-**ADR 1 · Keep the count independent of the model.** Fixed 2D landmarks diagnose the temporal logic without a model or codec. Classical silhouette contours can reveal motion but do not reliably identify the joints. A fixed pretrained model supplies them on CPU. One clip uses the limb side with the highest summed assessable score. Switching sides mid-cycle could fabricate a discontinuity.
+**Decision — run inference on the device.** Processing files in the browser removes the need for a public video endpoint. Model startup and frame rate now depend on the browser and device. Private sessions use no accounts, analytics, cloud database or background jobs.
 
-**ADR 2 · Isolate native processing.** PyAV supplies official presentation timestamps and metadata. OpenCV resizes RGB with original aspect ratio. CLI and API share the same worker. The parent caps bytes and wall time, cancels and reaps the child, and declines overlapping analysis. No deferred job queue. Native libraries still execute with the user's OS privileges.
+**Decision — keep two implementations.** Python remains usable for offline studies. Golden samples catch filter or state drift without requiring the native and web detectors to produce identical observations. The [model and data register](dataset-register.md) identifies the weights, licensed inputs and recording terms.
 
-**ADR 3 · Use ephemeral review sessions.** The browser previews the original file. Only the analyzer reads its bytes. The server holds at most 12 derived results in memory, including a temporary overlay. Reloading the page loses its capability. The old session expires or disappears at process stop.
+**Model card.** BlazePose GHUM Lite, float16 artifact version 1, predicts pose landmarks for a single person. Both paths use video mode, CPU inference and default 0.5 detection, presence and tracking thresholds. The packaged model is 5,777,746 bytes, SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. Poor visibility, clothing and camera projection affect results. No face recognition, identity, demographic or health inference is implemented. The browser build verifies the model and WASM assets during packaging. [Upstream model card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf)
 
-## 3. Squat contract
+## 5. Optional local API
 
-The domain accepts strictly increasing integer milliseconds and one shoulder, hip, knee and ankle in normalized image coordinates, each with a score in [0, 1]. Multiply horizontal displacement by width / height. Knee measures hip–knee–ankle and hip measures shoulder–hip–knee. Normalize the vectors, guard lengths ≤`1e-6`, clamp their dot product to [−1, 1] and apply arccos. The result is in degrees.
+Bind to `127.0.0.1:8070`. The server checks Host, Origin and fetch context. All session requests need a client-generated 64-character lowercase hexadecimal `X-Pose-Key`. Use the same key for reads, corrections and deletion. The paths below abbreviate `/api/v1/pose-sessions` as `/sessions`. JSON examples show selected response fields.
 
-Absent/non-finite joints, out-of-frame coordinates, a score below 0.60 or a degenerate limb make both angles unavailable. A timestamp gap over 250 ms is also unavailable. Invalid observations or gaps reset the filters and active cycle. A valid observation's quality applies until the next sample within the maximum gap. Intervals are left-closed and right-open. The score is the minimum across required joints of the smaller of presence and visibility.
-
-| State | Transition |
-| --- | --- |
-| Seeking standing | Knee ≥160° and hip ≥150° for 150 ms enter **UP**. |
-| UP | Knee ≤145° enters **DESCENDING** and records the start. |
-| DESCENDING | Knee ≤105° and hip ≤125° enter **DOWN**. Standing without enough depth abandons the cycle. |
-| DOWN | Knee ≥120° after at least 100 ms in **DOWN** enters **ASCENDING**. Earlier exit returns to descent. A direct jump to standing skips the required ascent. |
-| ASCENDING | Standing completes the cycle if descent-to-return took 500–8,000 ms. Returning to the bottom rechecks its dwell. |
-| Rearm | Require a new standing anchor after completion, abandonment, timeout or lost tracking. Partial cycles at EOF produce no event. |
-
-Extra smoothing is causal per landmark coordinate after raw visibility and geometry checks. Computed angles and overlay use these same filtered coordinates. EMA uses `1−exp(−Δt/90 ms)`. The median uses a trailing 180 ms window with equal weight per included sample. MediaPipe tracking is active in all three settings. Event time is the observed return-to-standing sample. Assessable time measures available geometry, and movement out of the image plane changes projected angles.
-
-## 4. API and lifecycle
-
-Session routes require a tab-generated 256-bit capability in `X-Pose-Key`. Use `http://127.0.0.1:8070`. Host, Origin and Fetch Metadata checks enforce the browser boundary. Missing keys receive 401, and IDs owned by another key receive 404. API responses are no-store. The documented launch disables access logs and forwarded headers. There is no CORS or runtime telemetry.
-
-| Method / path | Request and result |
-| --- | --- |
-| `GET /health/live` | Public loopback liveness. |
-| `POST /api/v1/pose-sessions` | `source=demo` expects an empty body. `source=video` accepts raw MP4/WebM. `smoothing=ema\|median\|off`. Returns 201 with ID, source, counts and TTL. |
-| `GET /api/v1/pose-sessions/{id}` | Owned summary. |
-| `GET /api/v1/pose-sessions/{id}/metrics` | Provenance, angles, overlay, quality windows, transitions, rep events and correction. |
-| `PATCH /api/v1/pose-sessions/{id}/correction` | JSON `{"count":2}` replaces the correction. Strict 0–100 integer or null. |
-| `DELETE /api/v1/pose-sessions/{id}` | Removes all derived session data immediately and returns 204. The browser revokes playback. |
-
-Upload cap 24 MiB and 20 seconds. Decoder cap 30 seconds, 2,073,600 pixels, 1,920 pixels on the longer edge, 4–60 nominal FPS, 1,800 decoded frames, 15 sample slots/sec and one 60-second child deadline. Supported streams are one H.264 MP4 or VP8/VP9 WebM video and up to one ignored audio stream. Reject extra streams, external references, rotated or anamorphic frames, corrupt input and incompatible timings. Normalize the video timeline to its first decoded frame. Unusual edit lists or VFR durations may need a re-export. Cap worker output at 768 KiB, decline competing uploads with 429, and release the slot after canceled work stops. Results expire at 30 minutes and are swept every 15 seconds.
-
-## 5. Review design
-
-The intake screen offers file selection, explicit permission and a synthetic sample. Review places the player and metrics side by side on wider screens and stacks them at narrow widths. The legend pairs color with line styles and text. Text alternatives include a chronological angle table, quality intervals and current metrics. The timeline, overlays and correction/deletion flow have labels and keyboard controls. File or model failure preserves the selection. The review view remains usable with a failed video preview. Motion starts with Play.
-
-Two directions were considered: full-screen playback with controls overlaid, and a measurement workspace with a distinct metrics panel. The workspace keeps values, source and gaps in view. November 27 references were frame inspection in Kinovea, short clip review in Onform and time-indexed annotations in Dartfish. Patterns only. Review uses original layout, Canvas drawing and system fonts, with no third-party browser requests. [Kinovea](https://www.kinovea.org/features.html) · [Onform](https://onform.com/) · [Dartfish](https://www.dartfish.com/)
-
-| Target | Check |
-| --- | --- |
-| Windows 11 desktop Edge | Keyboard and browser journeys plus desktop and narrow rendered review. |
-| Narrow browser | 320 CSS pixels and 200% text checked in desktop Edge. |
-| Physical mobile device, camera, screen reader | Owner checks pending. Camera capture is outside the file workflow. |
-
-## 6. Model card and data register
-
-**Model.** Google BlazePose GHUM Lite MediaPipe Pose Landmarker Float16 bundle, artifact 1. Model inputs are 224×224 for detection and 256×256 for landmark inference. The local CPU delegate runs `mediapipe==1.2.3` in VIDEO mode with one pose, 0.5 detection, presence and tracking thresholds, and no segmentation masks. Preprocessing caps the source RGB image at 640 pixels on the longest edge. The bundle is pretrained and has no app fine-tuning. The verified artifact is 5,777,746 bytes with SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. [Apache-2.0 model card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf) · [Artifact 1](https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task) · [MediaPipe license](https://github.com/google-ai-edge/mediapipe/blob/master/LICENSE)
-
-**Intended use and limits.** Educational review of one person's bodyweight squats, ideally from a stable side view. Obstruction, foreshortening, loose clothes, rapid movement, low light and subject scale affect tracking. The model can hallucinate an obscured joint with a high score. The quality gates provide evidence about availability, with human review available if the estimate looks wrong. Outputs make no medical or safety assessment.
-
-**Data boundaries.** Only four limb coordinates are included per assessable overlay sample. No retained raw frame, audio, face feature, identity, demographic attribute or training export. Raw video is transient in the analyzer. Reports omit skeleton coordinates. The browser holds an object URL until deletion, expiration or tab close. Browser reload loses the ephemeral capability.
-
-| Input | Provenance and purpose | Labels and retention |
+| Method and path | Example request | Example response |
 | --- | --- | --- |
-| Timestamped landmarks v1 | Scripted geometry in [fixtures.py](../backend/fixtures.py). No participants or training. | Script phase timings and counts, reconstructed on demand. |
-| Generated blank and limb-chain videos | [Sample tool](../tools/sample_media.py), no participants or audio. | Blank scene validates the no-person path. Drawn joints are outside the model's input domain. |
-| Licensed public source and transcodes | [Versioned media manifest](../fixtures/media.json) pins sources, authors, licenses, checksums and transformations. The public exercise material is used only for local troubleshooting. | No independent labels supplied, no raw source or derived clip bundled. Share-alike obligations apply on redistribution of affected derivatives. |
-| Independent evaluation | Authorized local recordings and coded reviewers, grouped by independent camera/source. | Checksum-pinned reference annotation manifest. Do not commit personal footage, labels or reviewer identities. |
+| GET /health/live | Empty | 200, `{"project":"CV-07","status":"ok"}` |
+| POST /sessions?source=demo&smoothing=ema | Empty body, key header | 201, `{"id":"…","source":"demo","rep_count":1,"correction":null,"expires_in_seconds":1799}` |
+| POST /sessions?source=video&smoothing=ema | Video bytes, `Content-Type: video/mp4`, key header | 201, same summary shape with source `video` |
+| GET /sessions/{id} | Key header | 200, session summary |
+| GET /sessions/{id}/metrics | Key header | 200, e.g. `{"rep_count":1,"duration_ms":6000,"assessable_ms":5100,"correction":null,…}` |
+| PATCH /sessions/{id}/correction | JSON `{"count":2}` or `{"count":null}`, key header | 200, summary with updated correction |
+| DELETE /sessions/{id} | Key header | 204, empty body |
+| GET / | Empty | Built HTML, or 503 if it has not been built |
 
-The edited-cycle fixture uses the U.S. Marine Corps **Body Weight Squat** demonstration, credited to Cpl. Amber Jennings and posted by Capt. Joshua Pena. The local derivative trims, resizes, removes audio and reverses the descent to construct an ascent. The appearance of U.S. Department of War (DoW) visual information does not imply or constitute DoW endorsement. [DVIDS source](https://www.dvidshub.net/video/517502/body-weight-squat) · [Public-use notice](https://www.dvidshub.net/about/copyright)
+The service returns 401 for a missing key, 403 for a disallowed origin, 404 for a missing or inaccessible session, 413 for oversized input, 415 for an unsupported content type, 422 for an invalid correction and 429 for an occupied video slot or full store. The static UI never calls these routes.
 
-OpenCV is Apache-2.0. PyAV is BSD-3-Clause and includes FFmpeg libraries with their own notices. React and React DOM are MIT. See upstream package/wheel metadata for transitive notices and the lock files for resolved versions. No paid or remote runtime services.
+## 6. Development and checks
 
-## 7. Evaluation and evidence
-
-PowerShell from the repository root:
+On Windows x64, from the project root, use Python 3.13. The wheel hashes are platform-specific. Activate the environment or use its interpreter explicitly.
 
 ```powershell
-.\.venv\Scripts\python.exe -m backend.evaluate
-.\.venv\Scripts\python.exe -m backend.evaluate --labels .local/independent-labels.json
+py -3.13 -m venv .venv
+.\.venv\Scripts\python -m pip install --require-hashes -r backend/requirements.lock.txt -r backend/requirements-media.lock.txt -r backend/requirements-dev.lock.txt
+.\.venv\Scripts\python -m backend.cli setup-model
+.\.venv\Scripts\python -m backend.cli demo
+.\.venv\Scripts\python -m backend.evaluate
+.\.venv\Scripts\python -m ruff check backend tests tools
+.\.venv\Scripts\python -m mypy backend
+.\.venv\Scripts\python -m pytest --cov=backend.pose --cov-branch --cov-fail-under=95
+.\.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8070 --no-access-log
 ```
 
-The default evaluation replays six deterministic development fixtures: the one-rep sequence at 20 Hz and 10 Hz, a within-clip rate change, alternating jitter, a fast scripted squat and a near-threshold partial. All settings receive the same landmarks. The fixtures informed implementation and are unsuitable for estimating independent clip accuracy.
+In a second terminal, run `npm run test:web` against the local API and built UI. For a static-only check:
 
-| Filter | Scripted rep-count MAE, 6 cases | Duration-weighted assessable time | Median signed return latency, 4 matched |
-| --- | ---: | ---: | ---: |
-| Off | 0.3333 reps/clip | 89.94% | +24 ms |
-| EMA | 0.1667 reps/clip | 89.94% | +69 ms |
-| Median | 0.1667 reps/clip | 89.94% | +114 ms |
-
-The EMA acceptance replay counted one rep at 2.000 s and marked 4.200–5.100 s unavailable, yielding 5.100 s assessable out of 6.000 s. Without smoothing, the near-threshold bounce generated a false rep because the knee left the bottom threshold but stayed inside its hysteresis band. Both filters removed this false rep. All three settings missed the fast squat because it failed the minimum interval or bottom criteria. EMA is the default for this development suite.
-
-### Prerecorded and generated video checks
-
-Windows 11 Home build 26300, AMD Ryzen 7 7840HS CPU, Python 3.13.15 x64, PyAV 19.0.2, OpenCV 5.1.0, MediaPipe 1.2.3. Preset EMA and local CPU timing. The model and original source bytes matched their SHA-256 records. A fresh download through the setup code also passed the model checksum.
-
-| Input | Estimated reps | Assessable time | Sampled/decoded frames | Inference p50 / p95 |
-| --- | ---: | ---: | ---: | ---: |
-| Generated no-person MP4 | 0 | 0.000 / 6.000 s | 90 / 150 | 11.30 / 13.61 ms |
-| Edited full-cycle MP4 | 1 | 9.000 / 9.000 s | 135 / 225 | 11.53 / 13.91 ms |
-| Public close-framing excerpt | 0 | 0.000 / 8.000 s | 120 / 200 | 11.94 / 21.75 ms |
-| Published 10-frame squat animation, transcoded | 0 | 5.000 / 5.000 s | 75 / 125 | 11.78 / 13.05 ms |
-| Published 68-frame squat animation, transcoded | 0 | 0.000 / 2.720 s | 41 / 68 | 9.80 / 10.89 ms |
-
-On the edited cycle, all settings returned one rep. The event completed at 4.480 s with smoothing off and 4.560 s with EMA or median. The 80 ms difference is relative to the unfiltered output. Repeat EMA runs had identical samples, transitions, windows and events after omitting wall-clock timings. The encoded test clip SHA-256 was `bb207e1481651c65efe36790f2c5e96981333b3eb478ac2a777d3b955f6794c3`. CPU child processing took 2.63 s in that run, including decode, model setup and tracking. It is a constructed workflow check. The close-framing excerpt never showed the full required joint chain, and the 10-frame squat animation never reached the projected 105° knee criterion with any preset. The other animation produced no pose landmarks. A positive assessable fraction measures geometry availability and can still coexist with a missed count.
-
-Dated checks on November 28: the hash-pinned Python install and `pip check` succeeded, `npm ci` and the production build succeeded, and the 12 Python tests and 5 Edge browser tests passed. Browser checks used Edge 158.0.4370.45 and exercised the actual uploaded video, playback and deletion, plus synthetic correction, owner isolation, rejection of cross-origin requests, corrupted-upload recovery, 320-pixel reflow, 200% text, keyboard focus and axe. A separate real HTTP disconnect during inference freed the analysis slot and a retry counted one rep. The npm advisory scan reported zero entries at the time of the run. Physical-device camera, mobile-browser and manual screen-reader checks remain open. Hosted CI and coverage gates were not run.
-
-**Independent references.** Have the reviewer view original authorized clips without estimates, mark each full return in milliseconds and report the total. Include side, oblique and front views, speed changes, partials, low FPS, loose clothing, low light and obstruction. Keep reference sources apart from development ones. Use one agreed reference count per unique clip and include `completion_ms` when reviewer timestamps are available. The evaluator reports MAE across decoded clips, duration-weighted assessable time, matched/missed/extra completions and signed time offsets. Chronological matching uses a ±1000 ms tolerance. Decode failures are reported separately. A decoded clip with 0% assessable time remains in the analysis.
-
-```json
-{
-  "schema_version": 1,
-  "clips": [
-    {
-      "id": "side-first",
-      "path": "clips/side-first.mp4",
-      "sha256": "<replace with the 64-character lowercase SHA-256>",
-      "source_and_rights": "Local permission logged separately",
-      "scenario": "side_view",
-      "reviewer_code": "reviewer-a",
-      "reviewer_blinded": true,
-      "count": 1,
-      "completion_ms": [2020]
-    }
-  ]
-}
+```powershell
+$env:POSE_STATIC="1"
+npm run test:web -- --grep-invert "health, owner-scoped API"
 ```
 
-Independent rep-count MAE and human-referenced transition latency remain open. They require blinded human counts on authorized recordings, and completion timestamps for the latter. The included public fixtures have no such annotation. The sample license permits local analysis, with attribution and any applicable share-alike terms.
+The browser suite covers a generated blank video, synthetic camera frames, permission errors, stop, cancellation, playback, keyboard operation, narrow reflow and an automated accessibility scan. Physical-device and manual assistive-technology checks remain open. [Packaging and hosting](deploy.md)
 
-## 8. Milestones and learning
+## 7. Verification record
 
-| Milestone | Evidence and owner exercise |
-| --- | --- |
-| M0 · Definition and provenance | Sections 3 and 6 define a squat and the data rights. Identify which periods in a clip can be labeled reliably and what a cropped view hides. Human references remain open. |
-| M1 · Geometry | `test_known_angles_and_aspect` and `test_missing_degenerate_and_nonfinite` cover projection and degenerate inputs. Explain why applying the width/height ratio changes a diagonal angle. |
-| M2 · Temporal decisions | Replay `python -m backend.fixtures` and inspect the unavailable frames. Predict the result when the gap moves into the bottom, then check `test_cut_clip_and_occluded_cycle`. |
-| M3 · Media and evaluation | `backend.cli video` reuses the evaluation pipeline. Compare off and EMA on a fast authorized clip and explain what a 4 Hz sample can miss. Human evaluation remains open. |
-| M4 · Review | Jump to a gap, open the angle table, set a reviewed count and delete. Explain where the original file, browser URL and session metrics live. |
-| M5 · Demo and limitations | Use the README sequence as the walkthrough. Explain why assessable time, estimated count and independent error answer different questions. Owner teach-back and sign-off remain open. |
+Source base `cdd366d`. December 1, 2026, Windows x64. See [recorded inputs, hardware, commands and timings](evidence/evaluation.md).
 
-**Workspace handoff · November 28, 2026.** CV-07 work is local to its assigned repository. The starter and final API responded on port 8070. Synthetic replay, CPU video processing and browser review were verified locally. Independent human evidence, owner learning exercises, physical device checks and release approval are open. Main remains unborn with no remote. The shared ledger is left for owner integration.
+| Feature | Done when | Code | Status and check | Risk |
+| --- | --- | --- | --- | --- |
+| Counter parity | Events and states match on shared inputs | Python and TypeScript counters | Unit suites, six scripted and three recorded sequences × three filters | Separate detectors can disagree |
+| File review | Analyze, correct, play and delete locally | Worker, review, playback | Browser suite plus three licensed recordings | Codec and WebGL support vary |
+| Camera | Start, show rates, stop and release the track | Camera | Synthetic stream and three permission-error checks passed | Physical camera untested |
+| Calibration | Only a complete practice movement changes bounded thresholds | Calibration | Scripted boundary, interruption and return tests | Personal calibration study pending |
+| Real accuracy | Compare 15–25 unique clips to blinded counts | Evaluator | Tools ready, independent labels missing | MAE and subgroup outcomes unknown |
+| Static packaging | Review the complete workflow without an API | Build script and host configuration | Local static browser suite passed | Hosted CI and publication pending |

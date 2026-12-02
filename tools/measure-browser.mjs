@@ -48,9 +48,9 @@ try {
   await writeFile(".local/browser/"+hash+".json",JSON.stringify(record)+"\n");
   console.log(JSON.stringify({hash,browser:record.browser,fps:record.inference_fps,frames:rows.length,settings}));
   // Only the licensed, checksum-pinned example supplies the public screenshot.
-  if(hash==="874973f65522948c534a98d41468cd983b899ad0b121671090c772e6c5f76d71"){
+  if(process.env.POSE_CAPTURE_SCREENSHOT && hash==="874973f65522948c534a98d41468cd983b899ad0b121671090c772e6c5f76d71"){
     await page.getByRole("slider").focus();
     for(let i=0;i<2;i++) await page.keyboard.press("PageUp");
-    await page.locator(".workspace").first().screenshot({path:"docs/recorded-review.png"});
+    await page.locator(".workspace").first().screenshot({path:".local/recorded-review.png"});
   }
 } finally {await browser.close();}

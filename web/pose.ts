@@ -27,7 +27,7 @@ export type Frame = { ms: number; joints: Record<string, Point> };
 export function angle(a: Point, b: Point, c: Point, aspect = 1) {
   const x = (a.x-b.x)*aspect, y = a.y-b.y, u = (c.x-b.x)*aspect, v = c.y-b.y;
   const first = Math.hypot(x,y), second = Math.hypot(u,v);
-  if (!Number.isFinite(first + second) || Math.min(first,second) <= 1e-6) return null;
+  if ((!Number.isFinite(first) || !Number.isFinite(second)) || Math.min(first,second) <= 1e-6) return null;
   return Math.acos(Math.max(-1,Math.min(1,(x/first)*(u/second)+(y/first)*(v/second))))*180/Math.PI;
 }
 export function measure(f: Frame, aspect: number, rules = squat): Sample {

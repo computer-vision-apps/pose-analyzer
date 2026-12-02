@@ -39,9 +39,22 @@ export default function Camera({mode,onBusy,calibration,onCalibration}:{mode:Smo
         },reject);
       });
       ctl.signal.throwIfAborted();
-      target.srcObject=stream;await target.play();setOn(true);setMessage(copy("cameraLoading"));
-      worker=detector(ctl.signal);await worker.ready();
-      const aspect=target.videoWidth/target.videoHeight,analyzer=new Analyzer(aspect,mode,rulesFor(practice?null:calibration));
+      target.srcObject=stream;
+      await Promise.race([
+        target.play(),
+        new Promise<never>((_, reject) => {
+          deadline=window.setTimeout(()=>reject(Error("cameraMissing")),10_000);
+        }),
+      ]);
+      clearTimeout(deadline);
+      ctl.signal.throwIfAborted();
+      setOn(true);
+      setMessage(copy("cameraLoading"));
+      const rules=rulesFor(practice?null:calibration);
+      worker=detector(ctl.signal);
+      await worker.ready(rules);
+      const aspect=target.videoWidth/target.videoHeight;
+      const analyzer=new Analyzer(aspect,mode,rules);
       setMessage(copy(practice?"calStand":"cameraOn"));
       await new Promise<void>((resolve,reject)=>{
         const track=stream!.getVideoTracks()[0];

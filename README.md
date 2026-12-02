@@ -1,76 +1,77 @@
-# Exercise Pose & Rep Analyzer
+# Pose & Rep Analyzer
 
-CV-07 is a local review tool for bodyweight squat clips. Play a recording with a toggleable skeleton overlay, inspect knee and hip angles, and review an illustrative rep count. Tracking gaps are marked **Cannot assess**. You can save a human-reviewed count alongside the estimate.
+![Hosted CI has not run](docs/images/ci.svg)
 
-![Synthetic review showing one repetition, angle traces and a cannot-assess interval](docs/synthetic-review.png)
+Count a set of bodyweight squats with your camera, or open a recording and see exactly when the counter lost sight of your movement. Video stays in your browser.
 
-## Run locally
+![A recorded squat with shoulder-to-ankle overlay, estimated count and two measured angles](docs/recorded-review.png)
 
-Use Windows x64, Python 3.13, Node.js 22.13 or newer within the versions in `package.json`, and a current desktop Edge or Chromium browser. Run these from the repository root in PowerShell.
+*The green line follows four tracked joints. Frame from “Squats 01” by Zimmermanns, CC BY 3.0, with the app’s overlay and measurements.*
 
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --require-hashes -r backend/requirements.lock.txt -r backend/requirements-media.lock.txt
-.\.venv\Scripts\python.exe -m backend.cli setup-model
-npm.cmd ci
-npm.cmd run build
-.\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8070 --no-proxy-headers --no-access-log --timeout-graceful-shutdown 5
+**Try it locally** with the three commands below. Public demo: awaiting publication. Three licensed clips have been measured. Accuracy against independent human counts is still unknown.
+
+## What you can do
+
+- Start a live set and watch the count, knee angle and hip angle change as you move.
+- Open a recording and scrub to a rep or a gap in tracking.
+- Calibrate the counter with a standing pose and one slow squat.
+- Inspect a rep’s descent time, ascent time and minimum knee angle.
+- Save your reviewed count beside the estimate, then delete the review.
+- Explore the chart and angle table with a six-second synthetic sample.
+
+## Quick start
+
+Use Node 22.13+ on the 22.x line or Node 24+. From the repository root:
+
+```sh
+npm ci
+npm run build:static
+npm run preview
 ```
 
-Open [the local review app](http://127.0.0.1:8070/) and check liveness from another terminal.
+Open [Pose Analyzer on this computer](http://127.0.0.1:5180/). Select **Try synthetic sample**, **Start camera**, or choose **Exercise video**, confirm permission and select **Analyze clip**. The first build fetches and verifies the pose model. The built site can run from a disconnected local web server.
 
-```powershell
-Invoke-RestMethod http://127.0.0.1:8070/health/live
+## How it works
+
+```mermaid
+flowchart LR
+    Source["Camera or local file"] --> Worker["Browser worker: pose model"]
+    Worker --> Landmarks["Shoulder, hip, knee and ankle"]
+    Landmarks --> Check["Visibility and view check"]
+    Check --> Angles["Smooth coordinates and measure angles"]
+    Angles --> Count["Standing → descent → bottom → ascent → standing"]
+    Count --> Review["Overlay, events and human review"]
 ```
 
-**Try the synthetic sample.** Select **Try synthetic sample**, then select the detected rep to jump to its bottom or **4.2–5.1 s** to inspect the tracking gap. Open **Show angle measurements** for the table. Save a reviewed count, clear it, and delete the session. For synthetic-only setup, install only `backend/requirements.lock.txt` and skip model setup.
+A Web Worker runs BlazePose on one frame at a time. The counter corrects for the image aspect ratio and follows one limb chain through a set. Missing joints, a frontal view or a long gap interrupt a rep. Select a detected rep to inspect the point where the counter first registered its bottom.
 
-**Analyze a clip.** Choose an authorized upright MP4 (H.264) or WebM (VP8/VP9) of one person performing a bodyweight squat, preferably from the side. Confirm permission, choose an optional filter and select **Analyze clip**. Limits are 30 seconds, 24 MiB, 4–60 frames per second, 1920 pixels on the longest edge and 2,073,600 pixels per frame. Apply any phone-video rotation on export. The CLI uses the same pipeline.
+## Results
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.cli video .local/your-authorized-clip.mp4 --smoothing ema
-```
+December 1, 2026 · Ryzen 7 7840HS · Edge 158.0.4370.45 · default thresholds and exponential smoothing. These are estimates on licensed recordings. No reviewer supplied a reference count.
 
-A complete cycle starts from visible standing (knee ≥160°, hip ≥150° for 150 ms), crosses into descent (knee ≤145°), enters the bottom (knee ≤105°, hip ≤125°), stays in the bottom state for at least 100 ms, crosses into ascent (knee ≥120°), and returns to standing. Descent to standing must take 500–8,000 ms. A new cycle requires another standing anchor. Missing or unreliable evidence breaks the cycle.
+| Original motion | Browser estimate | Python estimate | Browser assessable time | Inference fps |
+| --- | ---: | ---: | ---: | ---: |
+| Bodyweight Squats | 1 | 0 | 2.72 / 2.72 s | 16.1 |
+| Squats Wikipedia excerpt | 0 | 0 | 0 / 8.00 s | 17.9 |
+| Squats 01 animation | 0 | 0 | 3.53 / 5.00 s | 17.2 |
 
-## Reproduce the checks and examples
+The browser and Python counters agreed on every event for identical landmarks across nine sequences and three filters. The two detectors can still return different landmarks from a video. [Full measurements, failures and commands](docs/evidence/evaluation.md)
 
-```powershell
-.\.venv\Scripts\python.exe -m backend.fixtures
-.\.venv\Scripts\python.exe -m backend.cli demo --smoothing ema
-.\.venv\Scripts\python.exe -m backend.evaluate
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m tools.sample_media .local/blank.mp4 --blank
-.\.venv\Scripts\python.exe -m backend.cli video .local/blank.mp4
-npm.cmd run test:web
-```
+## Limitations
 
-The generated `blank.mp4` is a no-person decoder/model check. It should return zero reps with the full interval unavailable. Browser checks use installed Edge and the running service. Set `CV07_TEST_VIDEO` to an authorized clip to exercise its upload and playback. The [architecture guide](docs/architecture.md#7-evaluation-and-evidence) includes evidence and the independent annotation format.
+Use a stable side view of one person. Loose clothes, poor light, frontal views and cropped legs can interrupt tracking. Live sets and recordings are limited to one minute. Measurements describe movement in the image plane. They cannot assess technique, health or injury risk. Desktop Edge was tested. Physical cameras, mobile browsers and manual screen readers still need checks.
 
-### Reproduce the positive video smoke test
+## Project layout and development
 
-This nine-second MP4 is constructed from a licensed demonstration by reversing the descent to create an ascent. The expected result is one estimated rep. It verifies the native decode-to-count flow.
+| Path | What you’ll find |
+| --- | --- |
+| `web/` | Camera, private file analysis, geometry and review controls |
+| `definitions/` | Joint mappings, thresholds and timing rules |
+| `backend/` | Python counter, bounded video decoder, CLI, evaluator and optional local API |
+| `fixtures/`, `tests/` | Licensed input register, recorded and scripted landmarks, unit and browser checks |
 
-```powershell
-curl.exe -fL --max-time 120 --max-filesize 15000000 https://d34w7g4gy10iej.cloudfront.net/video/1704/DOD_104245094/DOD_104245094-1024x576-1769k.mp4 -o .local/dvids-source.mp4
-.\.venv\Scripts\python.exe -m tools.sample_media .local/edited-cycle.mp4 --fixture edited-cycle --source .local/dvids-source.mp4
-.\.venv\Scripts\python.exe -m backend.cli video .local/edited-cycle.mp4
-```
+Run `npm test` for parity, `npm run lint` for ESLint and `npm run build:static` for TypeScript and the production bundle. The [architecture guide](docs/architecture.md) includes the Python setup, optional local server, browser checks and API. The [user guide](docs/user-guide.md) explains each control. See [deployment](docs/deploy.md) and [blind recording and annotation](docs/recording-protocol.md). No public release has been published by this work.
 
-Open the local app and select `.local/edited-cycle.mp4` to review the overlay and count. Remove the downloaded source and temporary clip when finished. Source credit and terms appear in [the fixture register](docs/architecture.md#6-model-card-and-data-register).
+## License and credits
 
-## Privacy and limitations
-
-Playback uses a temporary browser object URL. The analyzer receives clip bytes on loopback, holds them in memory and decodes video frames only. Session measurements and four overlay points per assessable sample are held in memory for up to 30 minutes or until deletion or process stop. Keep the service bound to `127.0.0.1`. The file picker and synthetic sample work without camera or microphone permissions.
-
-Camera position, obstruction, loose clothing, blur, rapid motion and joint visibility affect these projected 2D measurements. A zero count with low assessable time carries limited evidence. The output is for descriptive review.
-
-The pretrained BlazePose GHUM Lite model and MediaPipe runtime are Apache-2.0. Model weights and local recordings are excluded from Git. See the [model and dataset register](docs/architecture.md#6-model-card-and-data-register) for source, licenses and attribution.
-
-## Layout
-
-- `backend` owns geometry, the count state machine, media processing, evaluation and the session API.
-- `web` owns the review experience. `public/pose-analyzer.model.json` supplies its authored text.
-- `tests` covers geometry, replay, evaluation, media boundaries and the browser journey.
-- `tools/sample_media.py` generates reproducible local media checks.
-- [Architecture and review checkpoints](docs/architecture.md) describes design, limits and evidence.
+Project code uses the [MIT License](LICENSE). MediaPipe Tasks Vision and BlazePose GHUM Lite use [Apache-2.0](licenses/MediaPipe-Apache-2.0.txt). The three public recordings and their derived material retain their Creative Commons licenses. A fourth, public-domain military demonstration is registered for decoder smoke tests. [Creators, licenses and source links](docs/dataset-register.md)

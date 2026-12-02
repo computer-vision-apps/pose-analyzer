@@ -1,10 +1,12 @@
 import { FilesetResolver, PoseLandmarker } from "@mediapipe/tasks-vision";
-import { squat, type Frame } from "./pose";
+import { type Frame, type Rules } from "./pose";
 
 let detector:PoseLandmarker;
-self.onmessage = async ({data}: MessageEvent<{root:string}|{bitmap:ImageBitmap;ms:number}>) => {
+let rules:Rules;
+self.onmessage = async ({data}: MessageEvent<{root:string;rules:Rules}|{bitmap:ImageBitmap;ms:number}>) => {
   try {
     if ("root" in data) {
+      rules=data.rules;
       const files=await FilesetResolver.forVisionTasks(data.root);
       detector=await PoseLandmarker.createFromOptions(files,{
         baseOptions:{modelAssetPath:data.root+"/pose_landmarker_lite.task",delegate:"CPU"},
@@ -17,9 +19,9 @@ self.onmessage = async ({data}: MessageEvent<{root:string}|{bitmap:ImageBitmap;m
     const points=detector.detectForVideo(data.bitmap,data.ms).landmarks[0];
     const sides = (["left","right"] as const).map(side => {
       const joints:Frame["joints"]={};
-      if (points?.length===33) squat[side].forEach((index,i)=>{
+      if (points?.length===33) rules[side].forEach((index,i)=>{
         const p=points[index];
-        joints[squat.joints[i]]={x:p.x,y:p.y,confidence:p.visibility};
+        joints[rules.joints[i]]={x:p.x,y:p.y,confidence:p.visibility};
       });
       return {ms:data.ms,joints};
     });

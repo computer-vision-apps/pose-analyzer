@@ -79,12 +79,11 @@ function Quality({ run, onSeek }: { run: Run; onSeek: (ms: number) => void }) {
 type Props = {
   run: Run;
   url: string | null;
-  locked: boolean;
   onCorrect: (count: number | null) => void;
   onDelete: () => void;
 };
 
-export default function Review({ run, url, locked, onCorrect, onDelete }: Props) {
+export default function Review({ run, url, onCorrect, onDelete }: Props) {
   const [ms, setMs] = useState(0);
   const [seek, setSeek] = useState({ ms: 0 });
   const [count, setCount] = useState(String(run.correction ?? ""));
@@ -139,11 +138,11 @@ export default function Review({ run, url, locked, onCorrect, onDelete }: Props)
       }}>
         <label>{copy("reviewedLabel")}<input type="number" min={0} max={100} step={1} required value={count}
           onChange={event => setCount(event.currentTarget.value)} /></label>
-        <button className="secondary" type="submit" disabled={locked}>{copy("save")}</button>
-        {run.correction !== null && <button className="secondary" type="button" disabled={locked}
+        <button className="secondary" type="submit">{copy("save")}</button>
+        {run.correction !== null && <button className="secondary" type="button"
           onClick={() => { onCorrect(null); setCount(""); }}>{copy("clear")}</button>}
       </form>
-      <button className="danger" type="button" disabled={locked} onClick={onDelete}>{copy("deletion")}</button>
+      <button className="danger" type="button" onClick={onDelete}>{copy("deletion")}</button>
     </section>
   </>;
 }

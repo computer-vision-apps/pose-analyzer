@@ -39,10 +39,12 @@ async def run_video(video: bytes, smoothing: Smoothing, calibration: tuple[int, 
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    sender = asyncio.create_task(send(child.stdin, video))
+    stdin, stdout = child.stdin, child.stdout
+    assert stdin is not None and stdout is not None  # Both streams are requested as PIPE.
+    sender = asyncio.create_task(send(stdin, video))
     try:
         async with asyncio.timeout(MAX_WORK_SECONDS):
-            raw = await receive(child.stdout)
+            raw = await receive(stdout)
             await sender
             if await child.wait():
                 raise VideoError("analysis_failed")
@@ -61,7 +63,7 @@ async def run_video(video: bytes, smoothing: Smoothing, calibration: tuple[int, 
             sender.cancel()
         await asyncio.gather(sender, return_exceptions=True)
         # Drain any buffered bytes so the killed worker transport can close.
-        while await child.stdout.read(65536):
+        while await stdout.read(65536):
             pass
         await child.wait()
     if "error" in output:

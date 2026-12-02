@@ -13,13 +13,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.cli import read_video_file
 from backend.definition import SQUAT
 from backend.fixtures import DURATION_MS, frames
-from backend.pose import Frame, Point, analyze
+from backend.pose import Frame, Point, Smoothing, analyze
 from backend.process import run_video
 from backend.video import VideoError
 
-PRESETS = ("off", "ema", "median")
+PRESETS: tuple[Smoothing, ...] = ("off", "ema", "median")
 # IDs, sampling interval, jitter, mixed rate, motion script, expected completion times in ms.
-SYNTHETIC = (
+SYNTHETIC: tuple[tuple[str, int, bool, bool, str, list[int]], ...] = (
     ("acceptance_20hz", 50, False, False, "acceptance", [1931]),
     ("acceptance_10hz", 100, False, False, "acceptance", [1931]),
     ("acceptance_mixed", 50, False, True, "acceptance", [1931]),
@@ -168,7 +168,7 @@ def clip_data(clip: Clip, directory: Path) -> bytes:
 
 async def videos(path: Path) -> dict:
     manifest = load_manifest(path)
-    settings = {preset: {"results": [], "skipped": []} for preset in PRESETS}
+    settings: dict[Smoothing, dict] = {preset: {"results": [], "skipped": []} for preset in PRESETS}
     for clip in manifest.clips:
         data = clip_data(clip, path.parent.resolve())
         for preset in PRESETS:
@@ -211,7 +211,7 @@ def grouped(rows):
 
 
 async def paired(paths: list[Path], captures: Path) -> dict:
-    groups = {key: [] for key in ("python_default", "browser_default", "python_calibrated", "browser_calibrated")}
+    groups: dict[str, list[dict]] = {key: [] for key in ("python_default", "browser_default", "python_calibrated", "browser_calibrated")}
     seen = set()
     skipped = []
     for path in paths:

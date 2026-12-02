@@ -24,7 +24,6 @@ function App() {
   const [active, setActive] = useState<Active | null>(null);
   const [calibration,setCalibration]=useState<Calibration|null>(readCalibration);
   function updateCalibration(c:Calibration|null) {setCalibration(c);return saveCalibration(c);}
-  const locked = false;
   const [cameraBusy,setCameraBusy]=useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -112,7 +111,7 @@ function App() {
         <p role="status">{message}</p>
         {error && <p className="message error" role="alert">{error}</p>}
       </div>
-      {active ? <Review key={active.session.id} run={active.run} url={active.url} locked={locked}
+      {active ? <Review key={active.session.id} run={active.run} url={active.url}
         onCorrect={value => void correct(value)} onDelete={() => dialog.current?.showModal()} /> :
         <>
           {!working && <Camera calibration={calibration} onCalibration={updateCalibration} mode={smoothing} onBusy={setCameraBusy} />}
@@ -149,12 +148,12 @@ function App() {
         </section></>}
       <details className="method"><summary>{copy("method")}</summary><p className="muted">{copy("methodBody")}</p></details>
       <footer>{copy("footnote")}</footer>
-      <dialog ref={dialog} aria-labelledby="delete-title" onCancel={event => { if (locked) event.preventDefault(); }}>
+      <dialog ref={dialog} aria-labelledby="delete-title">
         <h2 id="delete-title">{copy("deletion")}</h2><p>{copy("confirm")}</p>
         <div className="form-actions">
-          <button type="button" className="secondary" disabled={locked} onClick={() => dialog.current?.close()}>
+          <button type="button" className="secondary" onClick={() => dialog.current?.close()}>
             {copy("keep")}</button>
-          <button type="button" className="danger" disabled={locked} onClick={() => void remove()}>
+          <button type="button" className="danger" onClick={() => void remove()}>
             {copy("deletion")}</button>
         </div>
       </dialog>
