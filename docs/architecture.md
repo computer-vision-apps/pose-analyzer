@@ -107,7 +107,7 @@ The browser suite covers a generated blank video, synthetic camera frames, permi
 
 ## 7. Verification record
 
-Source base `cdd366d`. December 1, 2026, Windows x64. See [recorded inputs, hardware, commands and timings](evidence/evaluation.md).
+Source base `cdd366d`. December 1, 2026, Windows x64. [Local checks](evidence/checks.md) · [Recorded inputs, timings and parity](evidence/evaluation.md)
 
 | Feature | Done when | Code | Status and check | Risk |
 | --- | --- | --- | --- | --- |

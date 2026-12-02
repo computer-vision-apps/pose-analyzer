@@ -27,4 +27,3 @@ export type Session = {
   correction: number | null;
   expires_in_seconds: number;
 };
-
