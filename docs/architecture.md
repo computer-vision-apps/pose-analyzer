@@ -90,7 +90,7 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python -m backend.cli setup-model
 .\.venv\Scripts\python -m backend.cli demo
 .\.venv\Scripts\python -m backend.evaluate
-.\.venv\Scripts\python -m ruff check backend tests tools
+.\.venv\Scripts\python -m ruff check backend tests tools exercises
 .\.venv\Scripts\python -m mypy backend
 .\.venv\Scripts\python -m pytest --cov=backend.pose --cov-branch --cov-fail-under=95
 .\.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8070 --no-access-log

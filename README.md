@@ -51,9 +51,9 @@ December 1, 2026 · Ryzen 7 7840HS · Edge 158.0.4370.45 · default thresholds a
 
 | Original motion | Browser estimate | Python estimate | Browser assessable time | Inference fps |
 | --- | ---: | ---: | ---: | ---: |
-| Bodyweight Squats | 1 | 0 | 2.72 / 2.72 s | 16.1 |
-| Squats Wikipedia excerpt | 0 | 0 | 0 / 8.00 s | 17.9 |
-| Squats 01 animation | 0 | 0 | 3.53 / 5.00 s | 17.2 |
+| Bodyweight Squats | 1 | 0 | 2.72 / 2.72 s | 15.3 |
+| Squats Wikipedia excerpt | 0 | 0 | 0 / 8.00 s | 16.8 |
+| Squats 01 animation | 0 | 0 | 3.53 / 5.00 s | 17.4 |
 
 The browser and Python counters agreed on every event for identical landmarks across nine sequences and three filters. The two detectors can still return different landmarks from a video. [Full measurements, failures and commands](docs/evidence/evaluation.md)
 
@@ -69,8 +69,9 @@ Use a stable side view of one person. Loose clothes, poor light, frontal views a
 | `definitions/` | Joint mappings, thresholds and timing rules |
 | `backend/` | Python counter, bounded video decoder, CLI, evaluator and optional local API |
 | `fixtures/`, `tests/` | Licensed input register, recorded and scripted landmarks, unit and browser checks |
+| `exercises/` | Five unfinished functions for practice |
 
-Run `npm test` for parity, `npm run lint` for ESLint and `npm run build:static` for TypeScript and the production bundle. The [architecture guide](docs/architecture.md) includes the Python setup, optional local server, browser checks and API. The [user guide](docs/user-guide.md) explains each control. See [deployment](docs/deploy.md) and [blind recording and annotation](docs/recording-protocol.md). No public release has been published by this work.
+Run `npm test` for parity, `npm run lint` for ESLint and `npm run build:static` for TypeScript and the production bundle. The [architecture guide](docs/architecture.md) includes the Python setup, optional local server, browser checks and API. The [user guide](docs/user-guide.md) explains each control. See [deployment](docs/deploy.md), [blind recording and annotation](docs/recording-protocol.md) and [worked lessons and exercises](docs/learning.md). No public release has been published by this work.
 
 ## License and credits
 

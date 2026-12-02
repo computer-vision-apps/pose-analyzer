@@ -4,9 +4,9 @@ December 1, 2026. Windows x64, AMD Ryzen 7 7840HS, Edge 158.0.4370.45, Node 22.1
 
 | Public input | Browser reps | Python reps | Browser assessable / total | Python assessable | Browser inference fps |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Bodyweight Squats | 1 | 0 | 2.720 / 2.720 s | 0 s | 16.1 |
-| Squats Wikipedia, close-framing excerpt | 0 | 0 | 0 / 8.000 s | 0 s | 17.9 |
-| Squats 01 | 0 | 0 | 3.533 / 5.000 s | 3.560 s | 17.2 |
+| Bodyweight Squats | 1 | 0 | 2.720 / 2.720 s | 0 s | 15.3 |
+| Squats Wikipedia, close-framing excerpt | 0 | 0 | 0 / 8.000 s | 0 s | 16.8 |
+| Squats 01 | 0 | 0 | 3.533 / 5.000 s | 3.560 s | 17.4 |
 
 Inference fps divides sampled frames by worker detection time. It excludes file seeking, presentation and model startup. Native decode samples source frames at or after each sampling deadline. Browser playback seeks to 15 timestamps per second. Detector output can differ even though the two counters produce identical results on the same landmarks.
 

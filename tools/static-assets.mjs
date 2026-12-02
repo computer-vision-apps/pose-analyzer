@@ -28,4 +28,5 @@ for (const [name,hash] of Object.entries(hashes)) {
 const hosts=JSON.parse(await readFile("vercel.json","utf8"));
 await writeFile("dist/_headers","/*\n"+hosts.headers[0].headers.map(h=>"  "+h.key+": "+h.value).join("\n")+"\n");
 await writeFile("dist/.nojekyll","");
-await writeFile(join(directory,"LICENSE.txt"),await readFile("licenses/MediaPipe-Apache-2.0.txt"));
+const license = await readFile("licenses/MediaPipe-Apache-2.0.txt", "utf8");
+await writeFile(join(directory, "LICENSE.txt"), license.replaceAll("\r\n", "\n"));
