@@ -1,6 +1,6 @@
 # Pose & Rep Analyzer
 
-![Hosted CI has not run](docs/images/ci.svg)
+[![CI](https://github.com/computer-vision-apps/pose-analyzer/actions/workflows/ci.yml/badge.svg)](https://github.com/computer-vision-apps/pose-analyzer/actions/workflows/ci.yml)
 
 Count a set of bodyweight squats with your camera, or open a recording and see exactly when the counter lost sight of your movement. Video stays in your browser.
 

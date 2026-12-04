@@ -124,7 +124,9 @@ form p + label, form label + label { margin-top: .8rem; }
 .warning { color: var(--amber); }
 .status { font-size: .83rem; font-weight: 650; }
 .metrics-list { margin-block: .45rem .6rem; }
-.metrics-list > div { display: flex; justify-content: space-between; gap: .5rem; padding-block: .28rem; border-bottom: 1px solid var(--line); }
+.metrics-list > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 .5rem; padding-block: .28rem;
+  border-bottom: 1px solid var(--line); }
+.metrics-list dt, .metrics-list dd { min-width: 0; overflow-wrap: anywhere; }
 .metrics-list dd { margin: 0; font-weight: 600; }
 .provenance { font-size: .77rem; color: var(--muted); margin-top: .65rem; }
 .angles > p { margin-block: .35rem .65rem; }
@@ -135,7 +137,8 @@ form p + label, form label + label { margin-top: .8rem; }
 .legend .gap-key { height: .66rem; border: 1px solid var(--amber); border-radius: .15rem; background: #564527; }
 .angles canvas { display: block; width: 100%; height: clamp(110px, 24vw, 190px); }
 .time-axis { padding-inline: 34px 10px; display: flex; justify-content: space-between; color: var(--muted); font-size: .8rem; }
-summary { min-height: 44px; padding-block: .55rem; width: fit-content; color: var(--text); font-weight: 600; }
+summary { min-height: 44px; padding-block: .55rem; width: fit-content; max-width: 100%; overflow-wrap: anywhere;
+  color: var(--text); font-weight: 600; }
 .table-scroll { overflow: auto; max-height: 18rem; }
 table { width: 100%; border-collapse: collapse; font-size: .85rem; }
 th, td { text-align: start; padding: .4rem .5rem; border-bottom: 1px solid var(--line); white-space: nowrap; }

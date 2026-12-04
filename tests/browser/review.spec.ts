@@ -97,6 +97,33 @@ test("narrow reflow, keyboard focus and axe", async ({ page,baseURL }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
 });
 
+// Linux runners fall back to DejaVu Sans, which is wider than Segoe UI. A fixed wide stack
+// makes the 200% text check fail the same way on every platform when a row cannot wrap.
+const wideFonts = 'Verdana, "DejaVu Sans", sans-serif';
+
+test("200% text in a wide font keeps intake and review inside 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/");
+  const widen = () => page.evaluate(fonts => {
+    document.documentElement.style.fontSize = "200%";
+    document.documentElement.style.fontFamily = fonts;
+  }, wideFonts);
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await widen();
+  expect(await width(), "intake").toBe(320);
+  await page.getByRole("button", { name: "Try synthetic sample" }).click();
+  await expect(page.getByRole("heading", { name: "Session results" })).toBeVisible();
+  await page.getByText("Show angle measurements", { exact: true }).click();
+  expect(await width(), "review with angle table").toBe(320);
+  await page.getByRole("button", { name: "4.2–5.1 s" }).click();
+  await page.getByRole("spinbutton", { name: "Reviewed count" }).fill("2");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.getByText("Reviewed count: 2")).toBeVisible();
+  expect(await width(), "review with reviewed count and gap selected").toBe(320);
+  await page.getByRole("button", { name: "Delete session", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+});
+
 test("bad upload is recoverable and user can cancel a pending transfer", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Exercise video").setInputFiles({
