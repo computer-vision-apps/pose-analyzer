@@ -72,7 +72,7 @@ async def local_boundary(request: Request, call_next):
 
 @app.get("/health/live")
 def liveness() -> dict[str, str]:
-    return {"project": "CV-07", "status": "ok"}
+    return {"project": "pose-analyzer", "status": "ok"}
 
 
 def owner(request: Request) -> str:

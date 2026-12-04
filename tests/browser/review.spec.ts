@@ -4,11 +4,11 @@ import { existsSync } from "node:fs";
 
 const root = "/api/v1/pose-sessions";
 const key = "a".repeat(64);
-const mediaPath = process.env.CV07_TEST_VIDEO ?? "fixtures/blank.mp4";
+const mediaPath = process.env.POSE_TEST_VIDEO ?? "fixtures/blank.mp4";
 
 test("health, owner-scoped API, validated correction, deletion and local boundary", async ({ request }) => {
   const health = await request.get("/health/live");
-  expect(await health.json()).toEqual({ project: "CV-07", status: "ok" });
+  expect(await health.json()).toEqual({ project: "pose-analyzer", status: "ok" });
   expect((await request.post(`${root}?source=demo`)).status()).toBe(401);
   expect((await request.post(`${root}?source=demo`, { headers: { Origin: "https://example.org", "X-Pose-Key": key } })).status()).toBe(403);
   expect((await request.post(`${root}?source=demo`, { headers: { Host: "example.org", "X-Pose-Key": key } })).status()).toBe(403);
@@ -26,7 +26,7 @@ test("health, owner-scoped API, validated correction, deletion and local boundar
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: true } })).status()).toBe(422);
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: -1 } })).status()).toBe(422);
   const updated = await request.patch(`${root}/${id}/correction`, { headers, data: { count: 0 } });
-  expect(await updated.json()).toMatchObject({ rep_count: 1, correction: 0 });
+  expect(await updated.json()).toMatchObject({ rep_count: 1, count_status: "counted", correction: 0 });
   expect((await request.get(`${root}/${id}`, { headers })).headers()["cache-control"]).toBe("no-store");
   expect((await request.delete(`${root}/${id}`, { headers })).status()).toBe(204);
   expect((await request.get(`${root}/${id}/metrics`, { headers })).status()).toBe(404);
@@ -163,9 +163,9 @@ test("prerecorded bytes reach CPU model and the same-origin review", async ({ pa
   });
   await page.getByRole("button", { name: "Analyze clip" }).click();
   await expect(page.getByText(/Inference [0-9]+ fps/)).toBeVisible({timeout:60000});
-  if(process.env.CV07_EXPECTED_REPS || !process.env.CV07_TEST_VIDEO)
-    await expect(page.locator(".metric").first()).toHaveText(process.env.CV07_EXPECTED_REPS??"Not assessable");
-  if(!process.env.CV07_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
+  if(process.env.POSE_EXPECTED_REPS || !process.env.POSE_TEST_VIDEO)
+    await expect(page.locator(".metric").first()).toHaveText(process.env.POSE_EXPECTED_REPS??"Not assessable");
+  if(!process.env.POSE_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
   expect(sent).toEqual([]);
   await expect(page.getByText("Prerecorded clip")).toBeVisible();
   await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);
