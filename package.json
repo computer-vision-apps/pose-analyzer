@@ -8,6 +8,7 @@
   "scripts": {
     "build": "npm run build:static",
     "test:web": "playwright test",
+    "test:static": "node tools/test-static.mjs",
     "test": "vitest run",
     "lint": "eslint web tests",
     "build:static": "tsc --noEmit && vite build && node tools/static-assets.mjs",

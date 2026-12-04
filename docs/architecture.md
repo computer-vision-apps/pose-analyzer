@@ -105,12 +105,14 @@ py -3.13 -m venv .venv
 .\.venv\Scripts\python -m uvicorn backend.app:app --host 127.0.0.1 --port 8070 --no-access-log
 ```
 
-In a second terminal, run `npm run test:web` against the local API and built UI. For a static-only check:
+In a second terminal, run `npm run test:web` against the local API and built UI. For a static-only check that needs no Python, build first, then run:
 
-```powershell
-$env:POSE_STATIC="1"
-npm run test:web -- --grep-invert "health, owner-scoped API"
+```sh
+npm run build:static
+npm run test:static
 ```
+
+`test:static` starts the built site on port 5180 and skips the API test. It works the same in PowerShell, cmd and POSIX shells. Passing Playwright flags through `npm run test:web -- ...` loses them in Windows PowerShell, so use `npx playwright test` directly there.
 
 The browser suite covers a generated blank video, synthetic camera frames, permission errors, stop, cancellation, playback, keyboard operation, narrow reflow and an automated accessibility scan. Three specs share a scripted worker that returns fixed landmarks, so file journeys do not depend on the model:
 

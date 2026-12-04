@@ -85,7 +85,7 @@ No release has been published. Every push and pull request runs two jobs from [t
 | `tools/` | Browser measurement, annotation import and viewer, media sampling |
 | `exercises/` | Five unfinished functions for practice |
 
-Run `npm test` for the TypeScript unit tests and counter parity, `npm run lint` for ESLint, `npm run build:static` for TypeScript and the production bundle, and `POSE_STATIC=1 npm run test:web -- --grep-invert health` for the browser suite against the built site (the one skipped test needs the optional Python API). The Python checks, optional local server and API are in the [architecture guide](docs/architecture.md). The [user guide](docs/user-guide.md) explains each control. See also [deployment](docs/deploy.md), [recording and blind labeling](docs/recording-protocol.md) and [worked lessons and exercises](docs/learning.md).
+Run `npm test` for the TypeScript unit tests and counter parity, `npm run lint` for ESLint, `npm run build:static` for TypeScript and the production bundle, and `npm run test:static` for the browser suite against the built site (it skips the one test that needs the optional Python API). The Python checks, optional local server and API are in the [architecture guide](docs/architecture.md). The [user guide](docs/user-guide.md) explains each control. See also [deployment](docs/deploy.md), [recording and blind labeling](docs/recording-protocol.md) and [worked lessons and exercises](docs/learning.md).
 
 ## License and credits
 
