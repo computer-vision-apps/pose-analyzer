@@ -15,8 +15,14 @@ def main():
     parser.add_argument("output", type=Path, help="New annotation manifest; place the clip beneath its directory")
     for key in ("id", "reviewer-code", "source-and-rights", "view", "speed", "clothing", "lighting"):
         parser.add_argument("--" + key, required=True)
-    parser.add_argument("--blinded", action="store_true", required=True, help="You have not seen the estimates")
+    parser.add_argument("--origin", required=True, choices=("independent_human", "author_draft", "program_derived"),
+                        help="Who made these marks. Only independent_human marks feed accuracy figures")
+    parser.add_argument("--blinded", action="store_true", help="You have not seen the estimates")
     args = parser.parse_args()
+    if args.origin == "independent_human" and not args.blinded:
+        parser.error("independent_human marks need --blinded: label before seeing any model estimate.")
+    if args.origin == "program_derived" and args.blinded:
+        parser.error("program_derived marks cannot be blinded human marks.")
     relative = args.clip.resolve().relative_to(args.output.parent.resolve())
     if args.output.exists():
         parser.error("Choose a new output file to preserve previous annotations.")
@@ -53,7 +59,8 @@ def main():
             source_and_rights=args.source_and_rights,
             scenario=args.view,
             reviewer_code=args.reviewer_code,
-            reviewer_blinded=True,
+            reviewer_blinded=args.blinded,
+            label_origin=args.origin,
             count=len(marks),
             completion_ms=marks,
             view=args.view,

@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.cli import read_video_file
 from backend.definition import SQUAT
@@ -59,6 +59,14 @@ class Clip(BaseModel):
     label_origin: LabelOrigin
     count: int = Field(ge=0, le=100)
     completion_ms: list[int] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def origin_matches_blinding(self) -> "Clip":
+        if self.label_origin == "independent_human" and not self.reviewer_blinded:
+            raise ValueError("independent_human labels need a reviewer who was blinded to model estimates")
+        if self.label_origin == "program_derived" and self.reviewer_blinded:
+            raise ValueError("program_derived labels cannot claim a blinded human reviewer")
+        return self
 
 
 class Manifest(BaseModel):
@@ -183,7 +191,10 @@ def load_manifest(path: Path) -> Manifest:
         raw = source.read(64 * 1024 + 1)
     if len(raw) > 64 * 1024:
         raise ValueError("Annotation manifest exceeds 64 KiB.")
-    manifest = Manifest.model_validate_json(raw)
+    return check_unique(Manifest.model_validate_json(raw))
+
+
+def check_unique(manifest: Manifest) -> Manifest:
     if len({item.id for item in manifest.clips}) != len(manifest.clips):
         raise ValueError("Clip IDs must be unique.")
     if len({item.sha256 for item in manifest.clips}) != len(manifest.clips):
@@ -191,18 +202,20 @@ def load_manifest(path: Path) -> Manifest:
     return manifest
 
 
-def clip_data(clip: Clip, directory: Path) -> bytes:
+def clip_path(clip: Clip, directory: Path) -> Path:
     candidate = Path(clip.path)
     if candidate.is_absolute() or candidate.drive or not re.fullmatch(r"[\w./ -]+", clip.path):
         raise ValueError("Clip paths must be relative to the annotation manifest.")
     target = (directory / candidate).resolve()
     if not target.is_relative_to(directory):
         raise ValueError("Clip paths must stay inside the annotation directory.")
-    data = read_video_file(target)
+    return target
+
+
+def clip_data(clip: Clip, directory: Path) -> bytes:
+    data = read_video_file(clip_path(clip, directory))
     if sha256(data).hexdigest() != clip.sha256:
         raise ValueError("Clip checksum does not match the recorded reference.")
-    if not clip.reviewer_blinded:
-        raise ValueError("The reviewer must label without viewing model estimates.")
     if clip.completion_ms is not None and (
         len(clip.completion_ms) != clip.count
         or clip.completion_ms != sorted(set(clip.completion_ms))
@@ -236,6 +249,36 @@ async def videos(path: Path) -> dict:
         "evidence": "prerecorded_clips",
         "independent_human_labels": any(c.label_origin == "independent_human" for c in manifest.clips),
         "settings": settings,
+    }
+
+
+def agreement(first: dict, second: dict) -> dict:
+    """Compare two blinded reviewers on the clips they both marked. Neither is treated as the reference."""
+    manifests = (check_unique(Manifest.model_validate(first)), check_unique(Manifest.model_validate(second)))
+    reviewers = [sorted({c.reviewer_code for c in m.clips}) for m in manifests]
+    if any(len(codes) != 1 for codes in reviewers) or reviewers[0] == reviewers[1]:
+        raise ValueError("Agreement needs one manifest from each of two different reviewers.")
+    if any(c.label_origin != "independent_human" for m in manifests for c in m.clips):
+        raise ValueError("Agreement compares independent human labels only.")
+    by_hash = [{c.sha256: c for c in m.clips} for m in manifests]
+    shared = sorted(set(by_hash[0]) & set(by_hash[1]))
+    if not shared:
+        raise ValueError("The two manifests share no clips.")
+    rows = []
+    for digest in shared:
+        a, b = by_hash[0][digest], by_hash[1][digest]
+        match = latency(a.completion_ms or [], b.completion_ms or [])
+        rows.append({"id": a.id, "count_a": a.count, "count_b": b.count, "matched": match["matched"],
+                     "only_a": match["extra"], "only_b": match["missed"], "signed_ms": match["signed_ms"]})
+    matched = sum(r["matched"] for r in rows)
+    only_a, only_b = sum(r["only_a"] for r in rows), sum(r["only_b"] for r in rows)
+    total = 2 * matched + only_a + only_b
+    return {
+        "reviewers": [codes[0] for codes in reviewers],
+        "summary": {"clips": len(rows), "same_count": sum(r["count_a"] == r["count_b"] for r in rows),
+                    "matched": matched, "only_a": only_a, "only_b": only_b,
+                    "f1": round(2 * matched / total, 4) if total else None},
+        "clips": rows,
     }
 
 
@@ -311,10 +354,14 @@ async def paired(paths: list[Path], captures: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-dir", type=Path, help="Folder of browser landmark captures for paired evaluation")
-    parser.add_argument("--labels", type=Path, nargs="+", help="Independent human annotation manifest")
+    parser.add_argument("--labels", type=Path, nargs="+", help="Annotation manifest (each clip declares its label origin)")
+    parser.add_argument("--agreement", type=Path, nargs=2, metavar=("FIRST", "SECOND"),
+                        help="Compare two reviewers' manifests on shared clips instead of scoring the detector")
     args = parser.parse_args()
     try:
-        if args.browser_dir and args.labels:
+        if args.agreement:
+            results = agreement(*(json.loads(path.read_text(encoding="utf-8")) for path in args.agreement))
+        elif args.browser_dir and args.labels:
             results = asyncio.run(paired(args.labels, args.browser_dir))
         elif args.browser_dir or (args.labels and len(args.labels) != 1):
             parser.error("Supply both --labels and --browser-dir for paired evaluation")
