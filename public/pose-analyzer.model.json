@@ -108,6 +108,7 @@
       "cameraUsed": "The camera is busy. Close the other camera app and try again.",
       "cameraStopped": "Camera stopped.",
       "liveCount": "Estimated reps · {count}",
+      "liveUntracked": "Estimated reps · not assessable yet",
       "liveAngles": "Knee {knee}° · Hip {hip}°",
       "rates": "Camera {camera} fps · Inference {inference} fps",
       "fileFps": "Inference {fps} fps",

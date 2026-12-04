@@ -39,3 +39,23 @@ export async function scriptWorker(page: Page, landmarks: Landmarks, latencyMs =
     (window as unknown as { Worker: unknown }).Worker = ScriptedWorker;
   }, { landmarks, latencyMs });
 }
+
+/** A clocked canvas stands in for a camera. With `denyFirst`, the first request fails with a permission error. */
+export async function fakeCamera(page: Page, denyFirst = false) {
+  await page.addInitScript(denyFirst => {
+    let calls = 0;
+    navigator.mediaDevices.getUserMedia = async () => {
+      if (denyFirst && ++calls === 1) throw new DOMException("", "NotAllowedError");
+      const canvas = document.createElement("canvas");
+      canvas.width = 320; canvas.height = 240;
+      const context = canvas.getContext("2d")!;
+      const stream = canvas.captureStream(20);
+      const timer = setInterval(() => {
+        context.fillStyle = Math.floor(performance.now() / 100) % 2 ? "#333" : "#888";
+        context.fillRect(0, 0, 320, 240);
+        if (stream.getTracks()[0].readyState === "ended") clearInterval(timer);
+      }, 50);
+      return stream;
+    };
+  }, denyFirst);
+}
