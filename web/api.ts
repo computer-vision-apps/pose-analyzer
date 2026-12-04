@@ -13,6 +13,7 @@ export type Run = {
   source: "demo" | "video";
   inference_fps?: number;
   rep_count: number;
+  count_status: "counted" | "unassessable";
   duration_ms: number;
   assessable_ms: number;
   correction: number | null;

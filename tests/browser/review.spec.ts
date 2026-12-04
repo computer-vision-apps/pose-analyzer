@@ -164,7 +164,7 @@ test("prerecorded bytes reach CPU model and the same-origin review", async ({ pa
   await page.getByRole("button", { name: "Analyze clip" }).click();
   await expect(page.getByText(/Inference [0-9]+ fps/)).toBeVisible({timeout:60000});
   if(process.env.CV07_EXPECTED_REPS || !process.env.CV07_TEST_VIDEO)
-    await expect(page.locator(".metric").first()).toHaveText(process.env.CV07_EXPECTED_REPS??"0");
+    await expect(page.locator(".metric").first()).toHaveText(process.env.CV07_EXPECTED_REPS??"Not assessable");
   if(!process.env.CV07_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
   expect(sent).toEqual([]);
   await expect(page.getByText("Prerecorded clip")).toBeVisible();

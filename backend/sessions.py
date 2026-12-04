@@ -22,6 +22,7 @@ class Session:
     def summary(self) -> dict:
         return {
             "id": self.id, "source": self.result["source"], "rep_count": self.result["rep_count"],
+            "count_status": self.result["count_status"],
             "correction": self.correction, "expires_in_seconds": max(0, int(self.expires - monotonic())),
         }
 

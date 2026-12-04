@@ -28,6 +28,8 @@
       "off": "Off",
       "results": "Session results",
       "estimate": "Estimated reps",
+      "notAssessable": "Not assessable",
+      "notAssessableHelp": "No joints could be tracked in this clip, so the app cannot say how many squats it holds. This is not a count of zero.",
       "assessable": "Assessable time",
       "percent": "{value}%",
       "summary": "{assessable} of {total} seconds",

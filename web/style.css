@@ -117,6 +117,7 @@ form p + label, form label + label { margin-top: .8rem; }
 .summary-grid > div { min-width: 0; }
 .summary-grid h3, .playhead-title h3 { color: var(--muted); }
 .metric { font-size: clamp(1.8rem, 5vw, 2.8rem); line-height: 1.12; font-weight: 670; margin-block: .3rem; letter-spacing: -.055em; }
+.metric-word { font-size: clamp(1.25rem, 3.4vw, 1.7rem); letter-spacing: -.02em; overflow-wrap: anywhere; }
 .summary-grid .muted { font-size: .83rem; }
 .playhead-title { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; align-items: baseline;
   border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .85rem; }
