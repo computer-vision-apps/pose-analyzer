@@ -85,3 +85,37 @@ def test_small_container_rounding_differences_are_accepted():
 def test_rejects_unmatched_clip_lengths():
     with pytest.raises(ValueError, match="same clip"):
         compare("x", from_browser(browser_capture(duration_ms=700)), from_native(native_result()))
+
+
+def test_command_line_compares_a_capture_with_the_native_result(tmp_path, monkeypatch, capsys):
+    import asyncio
+    import json
+    import shutil
+    from hashlib import sha256
+    from pathlib import Path
+
+    from backend import sidebyside
+
+    clip = tmp_path / "squat.mp4"
+    shutil.copy(Path(__file__).resolve().parents[1] / "fixtures" / "blank.mp4", clip)
+    captures = tmp_path / "captures"
+    captures.mkdir()
+    capture = {**browser_capture(), "clip_id": "squat"}
+    (captures / (sha256(clip.read_bytes()).hexdigest() + ".json")).write_text(json.dumps(capture), encoding="utf-8")
+
+    async def fake_run_video(data, smoothing):
+        return native_result()
+
+    monkeypatch.setattr(sidebyside, "run_video", fake_run_video)
+    report = tmp_path / "report.md"
+    args = ["sidebyside", str(clip), "--browser-dir", str(captures), "--markdown", str(report)]
+    monkeypatch.setattr("sys.argv", args)
+    sidebyside.main()
+    printed = json.loads(capsys.readouterr().out)
+    assert printed[0]["clip"] == "squat" and printed[0]["agree_on_count_status"] is False
+    assert "| squat | Browser |" in report.read_text(encoding="utf-8")
+    del asyncio
+    monkeypatch.setattr("sys.argv", args)
+    with pytest.raises(SystemExit) as stop:
+        sidebyside.main()
+    assert stop.value.code == 1 and "Side-by-side error" in capsys.readouterr().err

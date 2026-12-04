@@ -145,3 +145,50 @@ def test_agreement_compares_two_different_blinded_reviewers():
     solo["clips"][0]["reviewer_blinded"] = False
     with pytest.raises(ValueError, match="independent human"):
         agreement(manifest_for("r1", [1000]), solo)
+
+
+def test_import_cli_reports_success_and_errors(workspace, monkeypatch, capsys):
+    from tools.import_annotations import main
+
+    marks = write_csv(workspace, "a,clips/a.mp4,side,slow,loose,bright,synthetic test data,2")
+    args = ["import_annotations", str(marks), str(workspace / "out.json"), "--reviewer-code", "r1",
+            "--origin", "independent_human", "--blinded"]
+    monkeypatch.setattr("sys.argv", args)
+    main()
+    assert "Wrote 1 clips" in capsys.readouterr().out
+    monkeypatch.setattr("sys.argv", args)
+    with pytest.raises(SystemExit) as stop:
+        main()
+    assert stop.value.code == 1 and "new output file" in capsys.readouterr().err
+
+
+def native(assessable_ms: int, ends: list[int]) -> dict:
+    return {"duration_ms": 6000, "assessable_ms": assessable_ms, "rep_count": len(ends),
+            "reps": [{"start_ms": e - 900, "bottom_ms": e - 400, "end_ms": e} for e in ends]}
+
+
+def test_evaluate_videos_keeps_author_drafts_out_of_the_headline(workspace, monkeypatch):
+    import asyncio
+
+    from backend import evaluate
+
+    async def fake_run_video(data, preset, calibration=None):
+        return native(5000, [2500])
+
+    monkeypatch.setattr(evaluate, "run_video", fake_run_video)
+    shutil.copy(workspace / "clips" / "a.mp4", workspace / "clips" / "b.mp4")
+    (workspace / "clips" / "b.mp4").write_bytes((workspace / "clips" / "b.mp4").read_bytes() + b"\0")
+    rows = ["a,clips/a.mp4,side,slow,loose,bright,synthetic test data,2.4",
+            "b,clips/b.mp4,side,slow,loose,bright,synthetic test data,5"]
+    import_marks(write_csv(workspace, rows[0]), workspace / "human.json", reviewer_code="r1",
+                 origin="independent_human", blinded=True)
+    import_marks(write_csv(workspace, rows[1]), workspace / "draft.json", reviewer_code="me",
+                 origin="author_draft", blinded=False)
+    human = asyncio.run(evaluate.videos(workspace / "human.json"))["settings"]["ema"]
+    assert human["summary"]["clips"] == 1 and human["summary"]["rep_count_mae"] == 0
+    assert human["summary"]["precision"] == 1 and human["summary"]["recall"] == 1
+    draft = asyncio.run(evaluate.videos(workspace / "draft.json"))
+    assert draft["independent_human_labels"] is False
+    ema = draft["settings"]["ema"]
+    assert ema["summary"]["clips"] == 0 and ema["by_label_origin"]["author_draft"]["clips"] == 1
+    assert ema["results"][0]["label_origin"] == "author_draft"
