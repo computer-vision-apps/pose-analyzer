@@ -18,7 +18,7 @@ Use this for a set you do not need to record.
 
 **What you see**
 
-The camera indicator stays visible. Camera fps describes presented frames per second. Inference fps counts frames per second of model computation. The example uses a licensed recording as the camera input.
+The camera indicator stays visible. Until the counter has tracked you, the count line reads **not assessable yet** instead of 0. Camera fps describes presented frames per second. Inference fps counts frames per second of model computation. The example uses a licensed recording as the camera input.
 
 ![Live camera in the browser](images/camera.png)
 
@@ -136,7 +136,7 @@ Use the rep list to inspect an estimate before saving a reviewed count.
 
 **What you see**
 
-The sample contains one accepted event. The partial descent and tracking gap do not add another.
+The sample contains one accepted event. The partial descent and tracking gap do not add another. If the counter could not track any part of a clip, **Estimated reps** reads **Not assessable** instead of a number. That is not a zero count, because the counter saw nothing. A number, including 0, always means the counter tracked the person for some of the clip. See **Cannot assess** below.
 
 ![Count complete repetitions in the browser](images/quality.png)
 
@@ -156,7 +156,7 @@ Find the portions where the counter could not measure movement.
 
 **When to use it**
 
-Check this before interpreting a zero count.
+Check this before interpreting a zero count, and whenever **Not assessable** appears.
 
 **How to use it**
 
@@ -168,6 +168,10 @@ Check this before interpreting a zero count.
 The playhead moves to the gap. Its label explains which check failed. Assessable time is the total covered by usable samples.
 
 ![Cannot assess in the browser](images/quality.png)
+
+When assessable time is 0%, no part of the clip could be tracked and **Estimated reps** reads **Not assessable**, with a sentence saying so. This is the case for a clip with no person in it, or one where the legs are cropped out. The screenshot shows a blank six-second clip. A tracked clip with no complete squat shows **0** and a high assessable time.
+
+![Not assessable in the browser](images/not-assessable.png)
 
 **How it works**
 

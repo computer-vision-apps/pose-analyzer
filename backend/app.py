@@ -1,4 +1,4 @@
-"""Loopback FastAPI entry point for Exercise Pose & Rep Analyzer."""
+"""Local FastAPI entry point for Exercise Pose & Rep Analyzer. It only answers requests from this computer."""
 
 import asyncio
 import re

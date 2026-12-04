@@ -1,6 +1,6 @@
 # Pose Analyzer architecture
 
-[Processing](#1-processing) · [Components](#2-components) · [Counting](#3-counting-and-calibration) · [Privacy](#4-privacy-and-lifetime) · [API](#5-optional-local-api) · [Development](#6-development-and-checks) · [Verification](#7-verification-record)
+[Processing](#1-processing) · [Components](#2-components) · [Counting](#3-counting-and-calibration) · [Privacy](#4-privacy-and-lifetime) · [API](#5-optional-local-api) · [Development](#6-development-and-checks) · [Data model](#7-data-model) · [Deployment](#8-deployment) · [Verification](#9-verification-record)
 
 ## 1. Processing
 
@@ -32,7 +32,10 @@ The public build is a static React application. The default journey runs without
 | [Geometry and state](../web/pose.ts) · [Python reference](../backend/pose.py) | Aspect-corrected angles, smoothing, continuity and complete-cycle counting. Independent implementations share fixtures. |
 | [Playback](../web/Playback.tsx) · [Review](../web/Review.tsx) | Scrubbing, skeleton, chart, table, gap and rep jumps, count correction and deletion. |
 | [Native decode](../backend/video.py) · [subprocess](../backend/process.py) | Checks signatures, codec, dimensions, timestamps, decoded-frame budget and output size. Terminates or reaps the child on failure or cancellation. |
-| [Evaluation](../backend/evaluate.py) · [browser measurement](../tools/measure-browser.mjs) | Separates blind reference annotations from detections, checks matching input hashes, groups paired results. |
+| [Evaluation](../backend/evaluate.py) | Scores detections against labeled clips. Each label declares its origin, and only independent human labels feed headline figures. Reports count error, event precision and recall, and keeps unassessable clips out of count error. |
+| [Annotation tools](../tools/annotate.py) · [CSV import](../tools/import_annotations.py) | Create a manifest of blind completion times from a frame viewer or a reviewer's spreadsheet. The import rejects extra columns, checks file hashes and writes a new file. `--agreement` compares two reviewers. |
+| [Browser measurement](../tools/measure-browser.mjs) · [diagnostics](../tools/measure-diagnostic.mjs) | Runs one clip through the built site in a fresh browser, records landmarks, wall-clock time and worker time, and on a stall or app error prints the clip, stage, decoded frames and the message shown. |
+| [Side-by-side report](../backend/sidebyside.py) | Compares the browser capture and the native result for one clip: tracking by reason, sampling, tracked-time overlap and counter transitions. |
 
 ## 3. Counting and calibration
 
@@ -43,6 +46,8 @@ The [squat definition](../definitions/squat.json) maps MediaPipe indices to two 
 The filter operates on coordinates before measuring angles. Its exponential time constant is 90 ms. The median window is 180 ms. An observation gap over 250 ms resets both tracking history and the partial rep. A complete squat needs standing at knee ≥160° and hip ≥150° for 150 ms, descent through 145°, a bottom at knee ≤105° and hip ≤125°, then ascent through 120° after at least 100 ms at the bottom. Returning to standing completes an event lasting 500–8000 ms.
 
 Calibration uses two seconds standing and a slow down-and-up movement. Incomplete, occluded or insufficiently sampled attempts preserve the previous setting. The standing threshold is the standing median minus 8°, limited to 150–170°. The bottom threshold is the minimum knee angle plus 5°, limited to 95–115°. The view check suppresses samples with reliable bilateral landmarks and a mean shoulder/hip width above 0.72 projected torso lengths. These values are engineering heuristics awaiting the paired study. [Calibration and cues](../web/calibration.ts)
+
+A set is **counted** when at least one sample was assessable, and **unassessable** when none was. The counter reports `count_status` beside `rep_count` in both languages, because a rep count of 0 means something different in each case. Unassessable sets show "Not assessable" in the review, and the evaluator leaves them out of count error while still counting their time as unassessable coverage. The live camera view prints "not assessable yet" until the first tracked sample.
 
 An event stores start, first accepted bottom and returned-standing times. Descent and ascent cues split at the earliest minimum measured knee angle. The reviewed integer count stays alongside the estimate. Quality windows cover the full duration, including an unsampled beginning or tail.
 
@@ -59,6 +64,10 @@ An event stores start, first accepted bottom and returned-standing times. Descen
 
 **Decision — run inference on the device.** Processing files in the browser removes the need for a public video endpoint. Model startup and frame rate now depend on the browser and device. Private sessions use no accounts, analytics, cloud database or background jobs.
 
+**Decision — Not assessable is not zero.** A clip where the model never produced a usable limb chain used to print "0 reps", which reads as evidence of zero squats. Showing nothing was rejected because the reason matters to the person reviewing the clip. Showing a number with a warning was rejected because the number still gets copied. The cost is one more state in the UI, JSON and evaluation tables.
+
+**Decision — label origin is part of every label.** A count from the author, from a script or from the app's own output cannot stand in for a blinded human count. Each label therefore carries one of `independent_human`, `author_draft` or `program_derived`. The model refuses an independent label from an unblinded reviewer and a program label that claims a blinded one. Summaries use independent labels only and list the rest apart. This does not prove a reviewer was independent. It stops the tools from hiding the difference.
+
 **Decision — keep two implementations.** Python remains usable for offline studies. Golden samples catch filter or state drift without requiring the native and web detectors to produce identical observations. The [model and data register](dataset-register.md) identifies the weights, licensed inputs and recording terms.
 
 **Model card.** BlazePose GHUM Lite, float16 artifact version 1, predicts pose landmarks for a single person. Both paths use video mode, CPU inference and default 0.5 detection, presence and tracking thresholds. The packaged model is 5,777,746 bytes, SHA-256 `59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a`. Poor visibility, clothing and camera projection affect results. No face recognition, identity, demographic or health inference is implemented. The browser build verifies the model and WASM assets during packaging. [Upstream model card](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20BlazePose%20GHUM%203D.pdf)
@@ -69,11 +78,11 @@ Bind to `127.0.0.1:8070`. The server checks Host, Origin and fetch context. All 
 
 | Method and path | Example request | Example response |
 | --- | --- | --- |
-| GET /health/live | Empty | 200, `{"project":"CV-07","status":"ok"}` |
-| POST /sessions?source=demo&smoothing=ema | Empty body, key header | 201, `{"id":"…","source":"demo","rep_count":1,"correction":null,"expires_in_seconds":1799}` |
+| GET /health/live | Empty | 200, `{"project":"pose-analyzer","status":"ok"}` |
+| POST /sessions?source=demo&smoothing=ema | Empty body, key header | 201, `{"id":"…","source":"demo","rep_count":1,"count_status":"counted","correction":null,"expires_in_seconds":1799}` |
 | POST /sessions?source=video&smoothing=ema | Video bytes, `Content-Type: video/mp4`, key header | 201, same summary shape with source `video` |
 | GET /sessions/{id} | Key header | 200, session summary |
-| GET /sessions/{id}/metrics | Key header | 200, e.g. `{"rep_count":1,"duration_ms":6000,"assessable_ms":5100,"correction":null,…}` |
+| GET /sessions/{id}/metrics | Key header | 200, e.g. `{"rep_count":1,"count_status":"counted","duration_ms":6000,"assessable_ms":5100,"correction":null,…}` |
 | PATCH /sessions/{id}/correction | JSON `{"count":2}` or `{"count":null}`, key header | 200, summary with updated correction |
 | DELETE /sessions/{id} | Key header | 204, empty body |
 | GET / | Empty | Built HTML, or 503 if it has not been built |
@@ -103,15 +112,39 @@ $env:POSE_STATIC="1"
 npm run test:web -- --grep-invert "health, owner-scoped API"
 ```
 
-The browser suite covers a generated blank video, synthetic camera frames, permission errors, stop, cancellation, playback, keyboard operation, narrow reflow and an automated accessibility scan. Physical-device and manual assistive-technology checks remain open. [Packaging and hosting](deploy.md)
+The browser suite covers a generated blank video, synthetic camera frames, permission errors, stop, cancellation, playback, keyboard operation, narrow reflow and an automated accessibility scan. Three specs share a scripted worker that returns fixed landmarks, so file journeys do not depend on the model:
 
-## 7. Verification record
+- `count.spec.ts`: an untracked clip shows Not assessable and a tracked clip with no squats shows 0.
+- `journeys.spec.ts`: camera denied, allowed and stopped at 320 px with 200% text; a file analysis canceled halfway, then rerun; the live count before and after tracking.
+- `measure.spec.ts`: the measurement tool's diagnostics on a forced timeout and on a clip the app rejects, and its wall-clock timing.
 
-Source base `cdd366d`. December 1, 2026, Windows x64. [Local checks](evidence/checks.md) · [Recorded inputs, timings and parity](evidence/evaluation.md)
+The 200% text checks use a wide fallback font stack, because a Linux runner falls back to a wider font than Windows and hid an overflow once. Physical-device and manual assistive-technology checks remain open: see the [checklist](evidence/physical-checks.md). Run `python -m pytest`, `npm test` and `npm run lint` for the unit layers. [Packaging and hosting](deploy.md)
+
+## 7. Data model
+
+| Record | Fields that matter | Lives in |
+| --- | --- | --- |
+| Run | `rep_count`, `count_status` (`counted` or `unassessable`), `duration_ms`, `assessable_ms`, `reps` (start, bottom and end times), `samples`, `quality_windows`, `transitions`, `correction`, `inference_fps` | Tab memory, or the optional API's session store |
+| Quality window | `start_ms`, `end_ms`, `reason`: `assessable`, `missing_joints`, `low_visibility`, `invalid_geometry`, `invalid_joints`, `sampling_gap` or `frontal_view` | Part of a Run |
+| Annotation manifest | `schema_version`, `clips[]`: `id`, `path` (relative to the manifest), `sha256`, `reviewer_code`, `reviewer_blinded`, `label_origin`, `count`, `completion_ms`, `view`, `speed`, `clothing`, `lighting`, `source_and_rights`, optional `calibration` | Private files outside Git |
+| Browser capture | Clip hash and id, browser version, selected-chain landmarks, per-setting counts and windows, `timing` (wall-clock ms, worker ms, frames) | `.local/browser` |
+
+## 8. Deployment
+
+The build is a static folder served over HTTPS. [Packaging, hosts and rollback](deploy.md) has the steps. They were not run on a hosted account.
+
+## 9. Verification record
+
+Built from the commit listed in [Local checks](evidence/checks.md), December 3, 2026, Windows x64. [Recorded inputs, timings and parity](evidence/evaluation.md) · [Browser and native side by side](evidence/side-by-side.md) · [Checks that need a device](evidence/physical-checks.md)
 
 | Feature | Done when | Code | Status and check | Risk |
 | --- | --- | --- | --- | --- |
-| Counter parity | Events and states match on shared inputs | Python and TypeScript counters | Unit suites, six scripted and three recorded sequences × three filters | Separate detectors can disagree |
+| Counter parity | Events, states and `count_status` match on shared inputs | Python and TypeScript counters | Unit suites, six scripted and three recorded sequences × three filters | Separate detectors can disagree |
+| Not assessable | A clip with no tracked time never shows as a zero count in the review, API or evaluation | Counters, review, live camera, evaluator | Unit, Python and browser tests, including a tracked clip with zero reps | Any new place that prints a count must use `count_status` |
+| Detector comparison | Coverage, sampling and transitions shown for the same clip in both paths | Side-by-side report | Synthetic unit tests, then three licensed clips | Three clips only |
+| Blind label import | A reviewer's spreadsheet becomes a validated manifest with its origin | Import tool, evaluator | Synthetic CSV tests, CLI run on a synthetic file | No real reviewer has used it |
+| Measurement diagnostics | A stalled or failed run names the clip, stage, frames and the app's message | Measurement tool | Browser specs for a timeout and a rejected clip | Stage names are inferred from worker messages |
+| Camera and cancel journeys | Denied, allowed, stopped, and canceled mid-analysis then rerun | Camera, file analysis | Browser specs at 320 px and 200% text; cancel spec fails when the abort is removed | Synthetic camera only |
 | File review | Analyze, correct, play and delete locally | Worker, review, playback | Browser suite plus three licensed recordings | Codec and WebGL support vary |
 | Camera | Start, show rates, stop and release the track | Camera | Synthetic stream and three permission-error checks passed | Physical camera untested |
 | Calibration | Only a complete practice movement changes bounded thresholds | Calibration | Scripted boundary, interruption and return tests | Personal calibration study pending |
