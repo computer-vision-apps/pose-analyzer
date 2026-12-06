@@ -106,7 +106,11 @@ export default function Review({ run, url, onCorrect, onDelete }: Props) {
       <Playback run={run} url={url} playhead={{ ms, update: setMs, seek }} />
       <section className="panel assay" aria-label={copy("current")}>
         <div className="summary-grid">
-          <div><h3>{copy("estimate")}</h3><p className="metric">{run.rep_count}</p>
+          <div><h3>{copy("estimate")}</h3>
+            {run.count_status === "unassessable"
+              ? <><p className="metric metric-word">{copy("notAssessable")}</p>
+                <p className="muted">{copy("notAssessableHelp")}</p></>
+              : <p className="metric">{run.rep_count}</p>}
             {run.correction !== null && <p className="muted">{copy("reviewed", { count: run.correction })}</p>}</div>
           <div><h3>{copy("assessable")}</h3>
             <p className="metric">{copy("percent", { value: Math.round(100 * run.assessable_ms / run.duration_ms) })}</p>

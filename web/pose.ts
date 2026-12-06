@@ -146,7 +146,9 @@ export class Analyzer {
     const quality_windows = this.windows.map(w=>({...w}));
     this.cover(duration,quality_windows);
     const assessable_ms = quality_windows.reduce((sum,w)=>sum+(w.reason==="assessable" ? w.end_ms-w.start_ms : 0),0);
-    return {duration_ms:duration, rep_count:this.cycle.reps.length, reps:this.cycle.reps, samples:this.samples,
-      transitions:this.transitions, quality_windows, assessable_ms};
+    // Zero tracked time means the counter saw nothing, which is different from counting zero reps.
+    const count_status:Run["count_status"] = assessable_ms>0 ? "counted" : "unassessable";
+    return {duration_ms:duration, rep_count:this.cycle.reps.length, count_status, reps:this.cycle.reps,
+      samples:this.samples, transitions:this.transitions, quality_windows, assessable_ms};
   }
 }

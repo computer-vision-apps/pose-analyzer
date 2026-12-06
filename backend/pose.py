@@ -207,8 +207,15 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         })
         previous, previous_reason = ms, reason
     cover_until(duration_ms)
+    assessable_ms = sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable")
     return {
         "algorithm": rules["id"], "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
+        "count_status": count_status(assessable_ms),
         "reps": squat.reps, "samples": samples, "quality_windows": windows, "transitions": transitions,
-        "assessable_ms": sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable"),
+        "assessable_ms": assessable_ms,
     }
+
+
+def count_status(assessable_ms: int) -> Literal["counted", "unassessable"]:
+    """Zero tracked time means the counter saw nothing, which is different from counting zero reps."""
+    return "counted" if assessable_ms > 0 else "unassessable"

@@ -51,7 +51,7 @@ def main() -> int:
                       else asyncio.run(run_video(read_video_file(args.clip), args.smoothing)))
             print(json.dumps(report(result), indent=2, allow_nan=False))
     except (OSError, ModelUnavailable, VideoError) as exc:
-        print(f"CV-07: {exc}", file=sys.stderr)
+        print(f"pose-analyzer: {exc}", file=sys.stderr)
         return 1
     return 0
 

@@ -7,13 +7,14 @@ import re
 from hashlib import sha256
 from pathlib import Path
 from statistics import mean, median
+from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.cli import read_video_file
 from backend.definition import SQUAT
 from backend.fixtures import DURATION_MS, frames
-from backend.pose import Frame, Point, Smoothing, analyze
+from backend.pose import Frame, Point, Smoothing, analyze, count_status
 from backend.process import run_video
 from backend.video import VideoError
 
@@ -27,6 +28,12 @@ SYNTHETIC: tuple[tuple[str, int, bool, bool, str, list[int]], ...] = (
     ("fast_single", 20, False, False, "fast", [987]),
     ("shallow_threshold_jitter", 20, True, False, "shallow", []),
 )
+
+
+# Only independent_human labels feed accuracy figures. Author drafts and program-derived labels are reported
+# on their own so they cannot be mistaken for a human reference.
+LabelOrigin = Literal["independent_human", "author_draft", "program_derived"]
+LABEL_ORIGINS: tuple[LabelOrigin, ...] = ("independent_human", "author_draft", "program_derived")
 
 
 class Calibration(BaseModel):
@@ -49,8 +56,17 @@ class Clip(BaseModel):
     calibration: Calibration | None = None
     reviewer_code: str = Field(pattern=r"^[a-z0-9_-]{1,32}$")
     reviewer_blinded: bool
+    label_origin: LabelOrigin
     count: int = Field(ge=0, le=100)
     completion_ms: list[int] | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def origin_matches_blinding(self) -> "Clip":
+        if self.label_origin == "independent_human" and not self.reviewer_blinded:
+            raise ValueError("independent_human labels need a reviewer who was blinded to model estimates")
+        if self.label_origin == "program_derived" and self.reviewer_blinded:
+            raise ValueError("program_derived labels cannot claim a blinded human reviewer")
+        return self
 
 
 class Manifest(BaseModel):
@@ -82,42 +98,80 @@ def latency(predicted: list[int], reference: list[int] | None) -> dict:
     }
 
 
+def event_scores(matched: int, extra: int | None, missed: int | None) -> dict:
+    """Event-level precision, recall and F1; None where a denominator is zero or timestamps are absent."""
+    if extra is None or missed is None:
+        return {"precision": None, "recall": None, "f1": None}
+    precision = matched / (matched + extra) if matched + extra else None
+    recall = matched / (matched + missed) if matched + missed else None
+    if precision is None or recall is None:
+        f1 = None
+    else:
+        f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {key: None if value is None else round(value, 4) for key, value in
+            (("precision", precision), ("recall", recall), ("f1", f1))}
+
+
 def outcome(result: dict, expected_count: int, reference_ms: list[int] | None) -> dict:
     ended = [rep["end_ms"] for rep in result["reps"]]
+    status = count_status(result["assessable_ms"])
+    counted = status == "counted"
+    matches = latency(ended, reference_ms)
     return {
         "expected": expected_count,
-        "estimated": result["rep_count"],
-        "absolute_error": abs(result["rep_count"] - expected_count),
+        "count_status": status,
+        "estimated": result["rep_count"] if counted else None,
+        "absolute_error": abs(result["rep_count"] - expected_count) if counted else None,
         "assessable_fraction": round(result["assessable_ms"] / result["duration_ms"], 4),
         "assessable_ms": result["assessable_ms"],
         "duration_ms": result["duration_ms"],
-        **latency(ended, reference_ms),
+        **matches,
+        **event_scores(matches["matched"], matches["extra"], matches["missed"]),
     }
 
 
 def summary(rows: list[dict]) -> dict:
+    """Count error covers clips with tracked time. Unassessable clips are counted apart and still lower coverage."""
     if not rows:
         return {
             "clips": 0,
+            "counted_clips": 0,
+            "unassessable_clips": 0,
             "rep_count_mae": None,
             "assessable_fraction": None,
             "matched": 0,
             "missed": None,
             "extra": None,
             "median_signed_ms": None,
+            **event_scores(0, None, None),
         }
     delays = [delay for row in rows for delay in row["signed_ms"]]
+    errors = [row["absolute_error"] for row in rows if row["absolute_error"] is not None]
+    missed = sum(r["missed"] for r in rows) if all(r["missed"] is not None for r in rows) else None
+    extra = sum(r["extra"] for r in rows) if all(r["extra"] is not None for r in rows) else None
     return {
         "clips": len(rows),
-        "rep_count_mae": round(mean(row["absolute_error"] for row in rows), 4),
+        "counted_clips": len(errors),
+        "unassessable_clips": len(rows) - len(errors),
+        "rep_count_mae": round(mean(errors), 4) if errors else None,
         "assessable_fraction": round(
             sum(row["assessable_ms"] for row in rows) / sum(row["duration_ms"] for row in rows), 4
         ),
         "matched": len(delays),
         "median_signed_ms": median(delays) if delays else None,
-        "missed": sum(r["missed"] for r in rows) if all(r["missed"] is not None for r in rows) else None,
-        "extra": sum(r["extra"] for r in rows) if all(r["extra"] is not None for r in rows) else None,
+        "missed": missed,
+        "extra": extra,
+        **event_scores(len(delays), extra, missed),
     }
+
+
+def by_origin(rows: list[dict]) -> dict:
+    return {origin: summary([r for r in rows if r["label_origin"] == origin])
+            for origin in LABEL_ORIGINS if any(r["label_origin"] == origin for r in rows)}
+
+
+def independent(rows: list[dict]) -> list[dict]:
+    return [r for r in rows if r["label_origin"] == "independent_human"]
 
 
 def synthetic() -> dict:
@@ -137,7 +191,10 @@ def load_manifest(path: Path) -> Manifest:
         raw = source.read(64 * 1024 + 1)
     if len(raw) > 64 * 1024:
         raise ValueError("Annotation manifest exceeds 64 KiB.")
-    manifest = Manifest.model_validate_json(raw)
+    return check_unique(Manifest.model_validate_json(raw))
+
+
+def check_unique(manifest: Manifest) -> Manifest:
     if len({item.id for item in manifest.clips}) != len(manifest.clips):
         raise ValueError("Clip IDs must be unique.")
     if len({item.sha256 for item in manifest.clips}) != len(manifest.clips):
@@ -145,18 +202,20 @@ def load_manifest(path: Path) -> Manifest:
     return manifest
 
 
-def clip_data(clip: Clip, directory: Path) -> bytes:
+def clip_path(clip: Clip, directory: Path) -> Path:
     candidate = Path(clip.path)
     if candidate.is_absolute() or candidate.drive or not re.fullmatch(r"[\w./ -]+", clip.path):
         raise ValueError("Clip paths must be relative to the annotation manifest.")
     target = (directory / candidate).resolve()
     if not target.is_relative_to(directory):
         raise ValueError("Clip paths must stay inside the annotation directory.")
-    data = read_video_file(target)
+    return target
+
+
+def clip_data(clip: Clip, directory: Path) -> bytes:
+    data = read_video_file(clip_path(clip, directory))
     if sha256(data).hexdigest() != clip.sha256:
         raise ValueError("Clip checksum does not match the recorded reference.")
-    if not clip.reviewer_blinded:
-        raise ValueError("The reviewer must label without viewing model estimates.")
     if clip.completion_ms is not None and (
         len(clip.completion_ms) != clip.count
         or clip.completion_ms != sorted(set(clip.completion_ms))
@@ -180,11 +239,47 @@ async def videos(path: Path) -> dict:
             if clip.completion_ms and clip.completion_ms[-1] >= result["duration_ms"]:
                 raise ValueError("A reference completion time lies beyond its clip.")
             row = outcome(result, clip.count, clip.completion_ms)
-            settings[preset]["results"].append({"id": clip.id, "scenario": clip.scenario, **row})
+            settings[preset]["results"].append(
+                {"id": clip.id, "scenario": clip.scenario, "label_origin": clip.label_origin, **row})
     for value in settings.values():
-        value["summary"] = summary(value["results"])
+        value["summary"] = summary(independent(value["results"]))
         value["summary"]["skipped"] = len(value["skipped"])
-    return {"evidence": "prerecorded_clips", "independent_human_labels": "reviewer-declared", "settings": settings}
+        value["by_label_origin"] = by_origin(value["results"])
+    return {
+        "evidence": "prerecorded_clips",
+        "independent_human_labels": any(c.label_origin == "independent_human" for c in manifest.clips),
+        "settings": settings,
+    }
+
+
+def agreement(first: dict, second: dict) -> dict:
+    """Compare two blinded reviewers on the clips they both marked. Neither is treated as the reference."""
+    manifests = (check_unique(Manifest.model_validate(first)), check_unique(Manifest.model_validate(second)))
+    reviewers = [sorted({c.reviewer_code for c in m.clips}) for m in manifests]
+    if any(len(codes) != 1 for codes in reviewers) or reviewers[0] == reviewers[1]:
+        raise ValueError("Agreement needs one manifest from each of two different reviewers.")
+    if any(c.label_origin != "independent_human" for m in manifests for c in m.clips):
+        raise ValueError("Agreement compares independent human labels only.")
+    by_hash = [{c.sha256: c for c in m.clips} for m in manifests]
+    shared = sorted(set(by_hash[0]) & set(by_hash[1]))
+    if not shared:
+        raise ValueError("The two manifests share no clips.")
+    rows = []
+    for digest in shared:
+        a, b = by_hash[0][digest], by_hash[1][digest]
+        match = latency(a.completion_ms or [], b.completion_ms or [])
+        rows.append({"id": a.id, "count_a": a.count, "count_b": b.count, "matched": match["matched"],
+                     "only_a": match["extra"], "only_b": match["missed"], "signed_ms": match["signed_ms"]})
+    matched = sum(r["matched"] for r in rows)
+    only_a, only_b = sum(r["only_a"] for r in rows), sum(r["only_b"] for r in rows)
+    total = 2 * matched + only_a + only_b
+    return {
+        "reviewers": [codes[0] for codes in reviewers],
+        "summary": {"clips": len(rows), "same_count": sum(r["count_a"] == r["count_b"] for r in rows),
+                    "matched": matched, "only_a": only_a, "only_b": only_b,
+                    "f1": round(2 * matched / total, 4) if total else None},
+        "clips": rows,
+    }
 
 
 def replay_capture(capture: dict, name: str, calibration: Calibration | None):
@@ -201,10 +296,13 @@ def replay_capture(capture: dict, name: str, calibration: Calibration | None):
 
 
 def grouped(rows):
+    """Headline and condition breakdowns use independent human labels only."""
+    reference = independent(rows)
     return {
-        "overall": summary(rows),
+        "overall": summary(reference),
+        "by_label_origin": by_origin(rows),
         "by": {
-            key: {value: summary([r for r in rows if r[key] == value]) for value in sorted({r[key] for r in rows})}
+            key: {value: summary([r for r in reference if r[key] == value]) for value in sorted({r[key] for r in reference})}
             for key in ("view", "speed", "clothing", "lighting")
         },
     }
@@ -246,7 +344,7 @@ async def paired(paths: list[Path], captures: Path) -> dict:
                         raise ValueError("Completion outside clip")
                     row = {
                         "id": clip.id,
-                        **clip.model_dump(include={"view", "speed", "clothing", "lighting"}),
+                        **clip.model_dump(include={"view", "speed", "clothing", "lighting", "label_origin"}),
                         **outcome(result, clip.count, clip.completion_ms),
                     }
                     groups[method + "_" + name].append(row)
@@ -256,10 +354,14 @@ async def paired(paths: list[Path], captures: Path) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser-dir", type=Path, help="Folder of browser landmark captures for paired evaluation")
-    parser.add_argument("--labels", type=Path, nargs="+", help="Independent human annotation manifest")
+    parser.add_argument("--labels", type=Path, nargs="+", help="Annotation manifest (each clip declares its label origin)")
+    parser.add_argument("--agreement", type=Path, nargs=2, metavar=("FIRST", "SECOND"),
+                        help="Compare two reviewers' manifests on shared clips instead of scoring the detector")
     args = parser.parse_args()
     try:
-        if args.browser_dir and args.labels:
+        if args.agreement:
+            results = agreement(*(json.loads(path.read_text(encoding="utf-8")) for path in args.agreement))
+        elif args.browser_dir and args.labels:
             results = asyncio.run(paired(args.labels, args.browser_dir))
         elif args.browser_dir or (args.labels and len(args.labels) != 1):
             parser.error("Supply both --labels and --browser-dir for paired evaluation")

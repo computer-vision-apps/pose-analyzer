@@ -25,7 +25,8 @@ def test_evaluation_rejects_drift_and_breaks_out_misses():
     }
     with pytest.raises(ValueError, match="disagree"):
         replay_capture(capture, "default", None)
-    row = outcome({"duration_ms": 100, "assessable_ms": 0, "reps": [], "rep_count": 0}, 1, [50])
-    result = grouped([{**row, "view": "front", "speed": "slow", "lighting": "dim", "clothing": "loose"}])
+    row = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0}, 1, [50])
+    conditions = {"view": "front", "speed": "slow", "lighting": "dim", "clothing": "loose"}
+    result = grouped([{**row, **conditions, "label_origin": "independent_human"}])
     assert result["by"]["lighting"]["dim"]["missed"] == 1
     assert result["by"]["view"]["front"]["rep_count_mae"] == 1

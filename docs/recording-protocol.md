@@ -25,8 +25,40 @@ Ask a reviewer who has never seen the model output to view the original video. C
 The annotation viewer opens the original frames one at a time. Space advances, M marks a return and advances, U removes the last mark, Q discards the draft. Confirm the count at the end. Each output is a new JSON file next to the private clips folder. Example with participant data (not tested with a human):
 
 ```powershell
-python -m tools.annotate .local/reference/clips/side.mp4 .local/reference/side.json --id side --reviewer-code r1 --source-and-rights consent-form-01 --view side --speed slow --clothing loose --lighting bright --blinded
+python -m tools.annotate .local/reference/clips/side.mp4 .local/reference/side.json --id side --reviewer-code r1 --source-and-rights consent-form-01 --view side --speed slow --clothing loose --lighting bright --origin independent_human --blinded
 ```
+
+### Who made the marks
+
+Every label declares where it came from, and only the first kind feeds accuracy figures.
+
+| `--origin` | Meaning | Rules |
+| --- | --- | --- |
+| `independent_human` | A person who has never seen the model's output marked the original video | `--blinded` is required. The reviewer should not be the person who wrote or tuned the counter. |
+| `author_draft` | The developer marked the clip, for example to test the tools | Reported separately. Never mixed into the headline numbers. |
+| `program_derived` | The marks came from a script or from the app's own output | Cannot claim a blinded reviewer. Reported separately. |
+
+The evaluator prints a summary for independent human labels and a separate `by_label_origin` block for everything else.
+
+### Import a reviewer's spreadsheet
+
+A reviewer who would rather not use the frame viewer can list return-to-standing times in a spreadsheet. Save it as CSV with exactly these columns, one row per clip: `id`, `file`, `view`, `speed`, `clothing`, `lighting`, `source_and_rights`, `completion_seconds`. List the times in seconds separated by semicolons, for example `1.25;3.5`. Leave the cell empty for a clip with no completed squat. Any other column, such as an estimate, is rejected so model output cannot leak into the labels. Put the clips beneath the output folder.
+
+```powershell
+python -m tools.import_annotations .local/reference/r1-marks.csv .local/reference/r1.json --reviewer-code r1 --origin independent_human --blinded
+```
+
+The importer checks the file hashes, increasing times that match the count, unique clips and a new output file. It is tested on synthetic marks only.
+
+### Compare two reviewers
+
+Have two reviewers mark the same clips separately, each with their own code. Neither one is the answer key.
+
+```powershell
+python -m backend.evaluate --agreement .local/reference/r1.json .local/reference/r2.json
+```
+
+The report lists, per clip, each reviewer's count, the marks that match within one second and the marks only one reviewer made, then totals them with an F1 score. Settle disagreements and freeze one agreed manifest before scoring the detector against it.
 
 ## Compare the two implementations
 
@@ -39,6 +71,14 @@ node tools/measure-browser.mjs .local/reference/clips/side.mp4 162 103
 python -m backend.evaluate --labels .local/reference/side.json .local/reference/front.json --browser-dir .local/browser
 ```
 
-The evaluator checks unique input hashes, blind-review declarations, counts and timestamps. It compares the browser replay to Python on identical landmarks before scoring either detector. It reports the mean absolute count error in reps per clip, chronological one-to-one matches within ±1000 ms, missed and extra events, median predicted minus reference completion time and duration-weighted assessable share. Results include each condition by view, speed, clothing and lighting. Read skipped clips and group sizes alongside the averages. Zero assessable time remains in the denominator.
+The evaluator checks unique input hashes, label origins, counts and timestamps. It compares the browser replay to Python on identical landmarks before scoring either detector. For independent human labels it reports:
+
+- the mean absolute count error in reps per clip, over clips where the counter tracked something;
+- the number of clips the counter could not assess at all, listed separately because "Not assessable" is not a count of zero;
+- chronological one-to-one matches within ±1000 ms, missed and extra events, and event precision, recall and F1;
+- the median predicted minus reference completion time;
+- the duration-weighted assessable share, where unassessable time stays in the denominator.
+
+Results include each condition by view, speed, clothing and lighting. Read skipped clips and group sizes alongside the averages. To see how much of each clip the two detectors could track, how often each sampled it and where the counter changed state, run `python -m backend.sidebyside` (see the [side-by-side report](evidence/side-by-side.md)).
 
 Pending human work: secure consent, collect the recordings and independent practice calibrations, freeze blinded counts and resolve any publication permissions.

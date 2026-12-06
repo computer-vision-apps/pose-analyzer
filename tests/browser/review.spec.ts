@@ -4,11 +4,11 @@ import { existsSync } from "node:fs";
 
 const root = "/api/v1/pose-sessions";
 const key = "a".repeat(64);
-const mediaPath = process.env.CV07_TEST_VIDEO ?? "fixtures/blank.mp4";
+const mediaPath = process.env.POSE_TEST_VIDEO ?? "fixtures/blank.mp4";
 
 test("health, owner-scoped API, validated correction, deletion and local boundary", async ({ request }) => {
   const health = await request.get("/health/live");
-  expect(await health.json()).toEqual({ project: "CV-07", status: "ok" });
+  expect(await health.json()).toEqual({ project: "pose-analyzer", status: "ok" });
   expect((await request.post(`${root}?source=demo`)).status()).toBe(401);
   expect((await request.post(`${root}?source=demo`, { headers: { Origin: "https://example.org", "X-Pose-Key": key } })).status()).toBe(403);
   expect((await request.post(`${root}?source=demo`, { headers: { Host: "example.org", "X-Pose-Key": key } })).status()).toBe(403);
@@ -26,7 +26,7 @@ test("health, owner-scoped API, validated correction, deletion and local boundar
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: true } })).status()).toBe(422);
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: -1 } })).status()).toBe(422);
   const updated = await request.patch(`${root}/${id}/correction`, { headers, data: { count: 0 } });
-  expect(await updated.json()).toMatchObject({ rep_count: 1, correction: 0 });
+  expect(await updated.json()).toMatchObject({ rep_count: 1, count_status: "counted", correction: 0 });
   expect((await request.get(`${root}/${id}`, { headers })).headers()["cache-control"]).toBe("no-store");
   expect((await request.delete(`${root}/${id}`, { headers })).status()).toBe(204);
   expect((await request.get(`${root}/${id}/metrics`, { headers })).status()).toBe(404);
@@ -97,6 +97,33 @@ test("narrow reflow, keyboard focus and axe", async ({ page,baseURL }) => {
   await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
 });
 
+// Linux runners fall back to DejaVu Sans, which is wider than Segoe UI. A fixed wide stack
+// makes the 200% text check fail the same way on every platform when a row cannot wrap.
+const wideFonts = 'Verdana, "DejaVu Sans", sans-serif';
+
+test("200% text in a wide font keeps intake and review inside 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.goto("/");
+  const widen = () => page.evaluate(fonts => {
+    document.documentElement.style.fontSize = "200%";
+    document.documentElement.style.fontFamily = fonts;
+  }, wideFonts);
+  const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await widen();
+  expect(await width(), "intake").toBe(320);
+  await page.getByRole("button", { name: "Try synthetic sample" }).click();
+  await expect(page.getByRole("heading", { name: "Session results" })).toBeVisible();
+  await page.getByText("Show angle measurements", { exact: true }).click();
+  expect(await width(), "review with angle table").toBe(320);
+  await page.getByRole("button", { name: "4.2–5.1 s" }).click();
+  await page.getByRole("spinbutton", { name: "Reviewed count" }).fill("2");
+  await page.getByRole("button", { name: "Save correction" }).click();
+  await expect(page.getByText("Reviewed count: 2")).toBeVisible();
+  expect(await width(), "review with reviewed count and gap selected").toBe(320);
+  await page.getByRole("button", { name: "Delete session", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+});
+
 test("bad upload is recoverable and user can cancel a pending transfer", async ({ page }) => {
   await page.goto("/");
   await page.getByLabel("Exercise video").setInputFiles({
@@ -136,9 +163,9 @@ test("prerecorded bytes reach CPU model and the same-origin review", async ({ pa
   });
   await page.getByRole("button", { name: "Analyze clip" }).click();
   await expect(page.getByText(/Inference [0-9]+ fps/)).toBeVisible({timeout:60000});
-  if(process.env.CV07_EXPECTED_REPS || !process.env.CV07_TEST_VIDEO)
-    await expect(page.locator(".metric").first()).toHaveText(process.env.CV07_EXPECTED_REPS??"0");
-  if(!process.env.CV07_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
+  if(process.env.POSE_EXPECTED_REPS || !process.env.POSE_TEST_VIDEO)
+    await expect(page.locator(".metric").first()).toHaveText(process.env.POSE_EXPECTED_REPS??"Not assessable");
+  if(!process.env.POSE_TEST_VIDEO) await expect(page.locator(".metric").nth(1)).toHaveText("0%");
   expect(sent).toEqual([]);
   await expect(page.getByText("Prerecorded clip")).toBeVisible();
   await expect(page.locator("video")).toHaveAttribute("src", /^blob:/);

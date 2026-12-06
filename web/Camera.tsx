@@ -11,13 +11,13 @@ export default function Camera({mode,onBusy,calibration,onCalibration}:{mode:Smo
   const video=useRef<HTMLVideoElement>(null), pending=useRef<AbortController|null>(null);
   const [busy,setBusy]=useState(false),[on,setOn]=useState(false),[message,setMessage]=useState("");
   const [sample,setSample]=useState<Sample>(),[count,setCount]=useState(0),[fps,setFps]=useState([0,0]);
-  const [lastCue,setLastCue]=useState("");
+  const [lastCue,setLastCue]=useState(""),[tracked,setTracked]=useState(false);
   useEffect(()=>()=>pending.current?.abort(),[]);
   function stop() {pending.current?.abort();}
   async function start(practice=false) {
     if(pending.current || !video.current) return;
     const ctl=new AbortController(), target=video.current;
-    pending.current=ctl;setBusy(true);onBusy(true);setCount(0);setSample(undefined);setFps([0,0]);setLastCue("");
+    pending.current=ctl;setBusy(true);onBusy(true);setCount(0);setSample(undefined);setFps([0,0]);setLastCue("");setTracked(false);
     setMessage(copy("cameraPrompt"));
     let stream:MediaStream|undefined, worker:ReturnType<typeof detector>|undefined;
     let callback=0, deadline=0;
@@ -76,7 +76,7 @@ export default function Camera({mode,onBusy,calibration,onCalibration}:{mode:Smo
               ctl.signal.throwIfAborted();
               const choice=side??bestSide([row],aspect);
               const s=analyzer.step(row.sides[choice],frontal(row.sides,aspect));
-              if(s.reason==="assessable") side=choice;
+              if(s.reason==="assessable") {side=choice;setTracked(true);}
               if(practice && ms>=2000) setMessage(copy("calMove"));
               const last=analyzer.cycle.reps.at(-1);
               if(last?.end_ms===ms) {
@@ -115,7 +115,7 @@ export default function Camera({mode,onBusy,calibration,onCalibration}:{mode:Smo
     <div hidden={!on} className="camera-stage"><video ref={video} playsInline muted />
     {sample?.overlay && <svg aria-hidden="true" viewBox="0 0 1 1" preserveAspectRatio="none"><polyline
       fill="none" stroke="#6fe4c0" strokeWidth=".009" points={sample.overlay.map(p=>p.join(",")).join(" ")} /></svg>}</div>
-    {on && <><strong aria-live="polite">{copy("liveCount",{count})}</strong>
+    {on && <><strong aria-live="polite">{tracked?copy("liveCount",{count}):copy("liveUntracked")}</strong>
       <p>{sample?.reason==="assessable"?copy("liveAngles",{knee:Math.round(sample.knee!),hip:Math.round(sample.hip!)}):copy("unknown")}</p>
       {sample?.reason==="frontal_view" && <p>{copy("frontal_view")}</p>}
       {lastCue && <p>{lastCue}</p>}
