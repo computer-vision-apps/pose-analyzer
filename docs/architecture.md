@@ -26,6 +26,7 @@ The public build is a static React application. The default journey runs without
 | Source | Responsibility and contract |
 | --- | --- |
 | [Capture](../web/Camera.tsx) | Requests a video-only stream on a button press, updates on presented frames and stops tracks on exit. Locks the first assessable side for the set. |
+| [Freshness](../web/freshness.ts) | Checks every 250 ms, independently of frame callbacks, that an analyzed frame was captured within 1.5 s. A stale or muted track hides the overlay, count, angles, rates and cue. The watchdog rejects late worker results from before the interruption. The first fresh result restarts the counter's current cycle and smoothing, even after a short mute. Wall-clock time fills gaps when source timestamps stand still. Builds the end-of-set counts and times. |
 | [File analysis](../web/inference.ts) | Caps size, dimensions and duration, seeks by timestamp and transfers one resized bitmap at a time. Cancel terminates the worker and revokes the local URL. |
 | [Worker](../web/detect.worker.ts) | Loads verified local assets and calls `detectForVideo`. Returns only four landmarks per side and measured inference time. |
 | [Replay](../web/replay.ts) | Selects one side by summed assessable confidence across the recording. Computes events, quality and inference throughput. |
@@ -47,7 +48,9 @@ The filter operates on coordinates before measuring angles. Its exponential time
 
 Calibration uses two seconds standing and a slow down-and-up movement. Incomplete, occluded or insufficiently sampled attempts preserve the previous setting. The standing threshold is the standing median minus 8°, limited to 150–170°. The bottom threshold is the minimum knee angle plus 5°, limited to 95–115°. The view check suppresses samples with reliable bilateral landmarks and a mean shoulder/hip width above 0.72 projected torso lengths. These values are engineering heuristics awaiting the paired study. [Calibration and cues](../web/calibration.ts)
 
-A set is **counted** when at least one sample was assessable, and **unassessable** when none was. The counter reports `count_status` beside `rep_count` in both languages, because a rep count of 0 means something different in each case. Unassessable sets show "Not assessable" in the review, and the evaluator leaves them out of count error while still counting their time as unassessable coverage. The live camera view prints "not assessable yet" until the first tracked sample.
+The browser and Python project the same three states from ordered quality windows. **Unassessable** means no complete rep and no continuous usable span long enough for the standing anchor plus the minimum cycle (150 + 500 ms at the default settings). Isolated fragments do not add up to a usable span. **Counted** requires at least 90% of the clip in one uninterrupted usable span, with at most 250 ms of missing time at either edge. **Partial** means at least one cycle-length usable span or a completed rep, with coverage short of the counted rule. Adjacent unavailable intervals are combined even when their reasons differ. Missing joints, an unusable view, or a sampling gap over 250 ms reset the cycle. These thresholds are evidence rules for the product and have not been calibrated against human counts.
+
+Both counters expose `count_status` beside the existing `rep_count` field. The field counts only observed complete events; for a whole-set estimate consumers must require `counted`. The evaluator computes whole-set count error only on counted clips and reports partial and unassessable clip totals. Tracking coverage and timestamped event scoring still include all clips. The live camera uses the same evidence up to the newest sample and offers framing guidance when required joints are unavailable. When a set ends by stop, the one-minute limit or a lost camera, the panel keeps observed reps, tracked seconds and lost seconds until the next set starts. Time without analyzed frames, including a frozen tail, is lost time. A calibration set writes no summary.
 
 An event stores start, first accepted bottom and returned-standing times. Descent and ascent cues split at the earliest minimum measured knee angle. The reviewed integer count stays alongside the estimate. Quality windows cover the full duration, including an unsampled beginning or tail.
 
@@ -57,14 +60,15 @@ An event stores start, first accepted bottom and returned-standing times. Descen
 | --- | --- | --- |
 | Camera frames | Browser video track, one worker bitmap at a time | Start explicitly. Stop ends the tracks. No microphone or recording. |
 | Local file | Browser object URL during analysis and review | Cancel or delete releases it. The source file stays on disk. |
-| Browser measurements and reviewed count | Tab memory, up to 30 minutes per file review | Delete the session or close the tab. |
+| Browser measurements and reviewed count | Tab memory, up to 30 minutes per review | Delete the session, reload or close the tab. |
+| Summary download | User-chosen local destination | Download explicitly. JSON contains status, estimate, observed complete reps, correction, coverage and limitations. Delete the copy through the OS. |
 | Calibration | Two integers in local storage, scoped to this site | Reset calibration or clear site data. |
 | Optional API | Client explicitly supplies bytes to a service reachable only from this computer | Per-session key, memory-only results, 12 sessions, 30-minute expiry, delete endpoint. |
 | Evaluation capture | Private file under `.local/browser`, created only by the measurement command | Remove local captures when the agreed retention period ends. |
 
 **Decision — run inference on the device.** Processing files in the browser removes the need for a public video endpoint. Model startup and frame rate now depend on the browser and device. Private sessions use no accounts, analytics, cloud database or background jobs.
 
-**Decision — Not assessable is not zero.** A clip where the model never produced a usable limb chain used to print "0 reps", which reads as evidence of zero squats. Showing nothing was rejected because the reason matters to the person reviewing the clip. Showing a number with a warning was rejected because the number still gets copied. The cost is one more state in the UI, JSON and evaluation tables.
+**Decision — qualify counts by tracking evidence.** Showing a whole-set number after only one usable frame overstated what the counter could observe. An uninterrupted supported set can show a true zero. A partial result labels its number as observed complete reps and reports lost time. The download uses a null whole-set estimate whenever the set is partial or unassessable.
 
 **Decision — label origin is part of every label.** A count from the author, from a script or from the app's own output cannot stand in for a blinded human count. Each label therefore carries one of `independent_human`, `author_draft` or `program_derived`. The model refuses an independent label from an unblinded reviewer and a program label that claims a blinded one. Summaries use independent labels only and list the rest apart. This does not prove a reviewer was independent. It stops the tools from hiding the difference.
 
@@ -79,10 +83,10 @@ Bind to `127.0.0.1:8070`. The server checks Host, Origin and fetch context. All 
 | Method and path | Example request | Example response |
 | --- | --- | --- |
 | GET /health/live | Empty | 200, `{"project":"pose-analyzer","status":"ok"}` |
-| POST /sessions?source=demo&smoothing=ema | Empty body, key header | 201, `{"id":"…","source":"demo","rep_count":1,"count_status":"counted","correction":null,"expires_in_seconds":1799}` |
+| POST /sessions?source=demo&smoothing=ema | Empty body, key header | 201, `{"id":"…","source":"demo","rep_count":1,"count_status":"partial","correction":null,"expires_in_seconds":1799}` |
 | POST /sessions?source=video&smoothing=ema | Video bytes, `Content-Type: video/mp4`, key header | 201, same summary shape with source `video` |
 | GET /sessions/{id} | Key header | 200, session summary |
-| GET /sessions/{id}/metrics | Key header | 200, e.g. `{"rep_count":1,"count_status":"counted","duration_ms":6000,"assessable_ms":5100,"correction":null,…}` |
+| GET /sessions/{id}/metrics | Key header | 200, e.g. `{"rep_count":1,"count_status":"partial","duration_ms":6000,"assessable_ms":5100,"correction":null,…}` |
 | PATCH /sessions/{id}/correction | JSON `{"count":2}` or `{"count":null}`, key header | 200, summary with updated correction |
 | DELETE /sessions/{id} | Key header | 204, empty body |
 | GET / | Empty | Built HTML, or 503 if it has not been built |
@@ -116,6 +120,8 @@ npm run test:static
 
 The browser suite covers a generated blank video, synthetic camera frames, permission errors, stop, cancellation, playback, keyboard operation, narrow reflow and an automated accessibility scan. Three specs share a scripted worker that returns fixed landmarks, so file journeys do not depend on the model:
 
+- `freshness.spec.ts` covers a frozen and a muted synthetic stream, delayed worker replies across both interruptions, recovery, gaps with stationary source timestamps, stop, the one-minute limit, restart and timer cleanup, keyboard, and 320 px at 200% text.
+- `correction.spec.ts`: an edited but unsaved correction is labelled, the saved notice clears, and the download holds the saved value.
 - `count.spec.ts`: an untracked clip shows Not assessable and a tracked clip with no squats shows 0.
 - `journeys.spec.ts`: camera denied, allowed and stopped at 320 px with 200% text; a file analysis canceled halfway, then rerun; the live count before and after tracking.
 - `measure.spec.ts`: the measurement tool's diagnostics on a forced timeout and on a clip the app rejects, and its wall-clock timing.
@@ -126,7 +132,7 @@ The 200% text checks use a wide fallback font stack, because a Linux runner fall
 
 | Record | Fields that matter | Lives in |
 | --- | --- | --- |
-| Run | `rep_count`, `count_status` (`counted` or `unassessable`), `duration_ms`, `assessable_ms`, `reps` (start, bottom and end times), `samples`, `quality_windows`, `transitions`, `correction`, `inference_fps` | Tab memory, or the optional API's session store |
+| Run | `rep_count`, `count_status` (`counted`, `partial`, or `unassessable`), `duration_ms`, `assessable_ms`, `reps` (start, bottom and end times), `samples`, `quality_windows`, `transitions`, `correction`, `inference_fps` | Tab memory, or the optional API's session store |
 | Quality window | `start_ms`, `end_ms`, `reason`: `assessable`, `missing_joints`, `low_visibility`, `invalid_geometry`, `invalid_joints`, `sampling_gap` or `frontal_view` | Part of a Run |
 | Annotation manifest | `schema_version`, `clips[]`: `id`, `path` (relative to the manifest), `sha256`, `reviewer_code`, `reviewer_blinded`, `label_origin`, `count`, `completion_ms`, `view`, `speed`, `clothing`, `lighting`, `source_and_rights`, optional `calibration` | Private files outside Git |
 | Browser capture | Clip hash and id, browser version, selected-chain landmarks, per-setting counts and windows, `timing` (wall-clock ms, worker ms, frames) | `.local/browser` |
@@ -137,12 +143,20 @@ The build is a static folder served over HTTPS. [Packaging, hosts and rollback](
 
 ## 9. Verification record
 
-Built from the commit listed in [Local checks](evidence/checks.md), December 3, 2026, Windows x64. [Recorded inputs, timings and parity](evidence/evaluation.md) · [Browser and native side by side](evidence/side-by-side.md) · [Checks that need a device](evidence/physical-checks.md)
+December 13–14, 2026 checks ran on Windows x64, Node 22.13.1 and Python 3.13.15 from `2f9a2bd` plus local changes. `npm test` passed 44 tests, `npm run lint` and `npm run build:static` passed, and 55 Python tests passed at 95.77% combined line and branch coverage for `backend.pose`. The static Edge suite passed 34 cases on port 5180. The Edge suite with the local API on port 8070 passed 32 cases, including the API session and correction case, and skipped the three measurement diagnostics that run in the static suite only. A separate run of the built site with the shipped model and a synthetic camera reported no stale state in 8 s of normal running and reported a frozen stream after about 1.9 s. These are local results; nothing hosted or physical was checked.
+
+On December 14, 2026, a build of `2f9a2bd` reproduced frozen camera readings and the saved notice persisting after a correction edit. In the working tree before the follow-up fix, a delayed inference brought back stale angles after both a freeze and a mute followed by unmute. The same Edge scenarios now keep tracking unavailable until a fresh frame arrives. The static suite on port 5180 passed 36 cases, including the correction download, reload, and both delayed-result regressions. The suite against the local API on port 8070 passed 34 cases, including API ownership and correction, and skipped the three static measurement cases. `npm test` passed 45 tests. Lint and the static build passed. The Python gate passed 55 tests at 95.77% combined line and branch coverage for `backend.pose`.
+
+Direct comparison of the six scripted fixtures and three recorded landmark fixtures across all three smoothing modes gave 27 matching browser/Python replay pairs for count status, reps, coverage, quality intervals and transitions. Edge also analyzed three licensed videos through the shipped model. Bodyweight Squats yielded 1 with 2.72/2.72 s tracked in Edge and was unassessable in Python. Squats Wikipedia was unassessable in both paths. Squats 01 yielded zero observed complete reps with partial coverage in both paths at 3.53/5.00 s in Edge and 3.56/5.00 s in Python. The three browser reviews fetched only local resources. These comparisons describe detector outputs. Human labels are pending. [Input credits](dataset-register.md)
+
+Keyboard, 320 px reflow and 200% text were checked in Edge. The 200% zoom regression verifies that the skeleton and angles fill their canvases after applying CSS zoom. Camera permission denial, stream interruption and retry used a synthetic stream. Physical-camera, mobile and manual assistive-technology checks remain open. [December 3 checks](evidence/checks.md) · [Physical check list](evidence/physical-checks.md)
 
 | Feature | Done when | Code | Status and check | Risk |
 | --- | --- | --- | --- | --- |
 | Counter parity | Events, states and `count_status` match on shared inputs | Python and TypeScript counters | Unit suites, six scripted and three recorded sequences × three filters | Separate detectors can disagree |
-| Not assessable | A clip with no tracked time never shows as a zero count in the review, API or evaluation | Counters, review, live camera, evaluator | Unit, Python and browser tests, including a tracked clip with zero reps | Any new place that prints a count must use `count_status` |
+| Count evidence | One usable frame or disjoint fragments cannot support a count. Partial coverage reports observed complete cycles and lost time. | Counters, review, live camera, evaluator | Shared scripted and recorded inputs plus file and camera browser tests | Requires independent human counts for accuracy evaluation |
+| Correction lifetime and export | Reload clears the review. An explicit JSON download keeps the estimate, saved correction, and coverage without media or keypoints. An unsaved edit is labelled. | Review and tab state | Playwright file download, edit-after-save and reload | Exported files remain under the user's OS controls |
+| Camera freshness | No live number outlives its frames; gaps are lost time and never complete a rep; the set ends with counts and times only | Camera, freshness | `freshness.spec.ts`, `freshness.test.ts` | Synthetic stream only; identical repeated frames are not detected |
 | Detector comparison | Coverage, sampling and transitions shown for the same clip in both paths | Side-by-side report | Synthetic unit tests, then three licensed clips | Three clips only |
 | Blind label import | A reviewer's spreadsheet becomes a validated manifest with its origin | Import tool, evaluator | Synthetic CSV tests, CLI run on a synthetic file | No real reviewer has used it |
 | Measurement diagnostics | A stalled or failed run names the clip, stage, frames and the app's message | Measurement tool | Browser specs for a timeout and a rejected clip | Stage names are inferred from worker messages |

@@ -1,6 +1,8 @@
 import raw from "../definitions/squat.json";
 import schema from "../definitions/exercise.schema.json";
-import type { QualityWindow, Run, Sample, Smoothing } from "./api";
+import type { CountStatus, QualityWindow, Run, Sample, Smoothing } from "./api";
+
+const MAX_GAP_MS = 250;
 
 export type Rules = typeof raw;
 export function validate(d: Rules): Rules {
@@ -107,6 +109,28 @@ export class Cycle {
     }
   }
 }
+
+function countEvidence(windows: readonly QualityWindow[], duration: number, minimum: number, reps: number) {
+  let assessable_ms = 0, longestUsable = 0, lost = 0, longestLost = 0;
+  let interrupted = false;
+  for (const window of windows) {
+    const span = window.end_ms - window.start_ms;
+    if (window.reason === "assessable") {
+      interrupted ||= assessable_ms > 0 && lost > 0;
+      assessable_ms += span;
+      longestUsable = Math.max(longestUsable, span);
+      lost = 0;
+    } else {
+      lost += span;
+      longestLost = Math.max(longestLost, lost);
+    }
+  }
+  let count_status: CountStatus = "partial";
+  if (longestUsable < minimum && reps === 0) count_status = "unassessable";
+  else if (!interrupted && assessable_ms * 10 >= duration * 9 && longestLost <= MAX_GAP_MS) count_status = "counted";
+  return { assessable_ms, count_status };
+}
+
 export class Analyzer {
   readonly cycle: Cycle;
   readonly samples: Sample[] = [];
@@ -118,20 +142,20 @@ export class Analyzer {
     this.cycle = new Cycle(rules);
     this.filter = new LandmarkFilter(mode);
   }
-  private cover(end:number, windows:QualityWindow[]) {
+  private cover(end:number, windows:QualityWindow[], interrupted=false) {
     const prev = this.samples.at(-1), start = prev?.ms ?? 0;
     if (end<=start) return;
-    const reason = !prev || end-start>250 ? "sampling_gap" : prev.reason;
+    const reason = !prev || interrupted || end-start>MAX_GAP_MS ? "sampling_gap" : prev.reason;
     const last = windows.at(-1);
     if (last?.reason === reason) last.end_ms = end;
     else windows.push({start_ms:start,end_ms:end,reason});
   }
-  step(f:Frame, frontal=false) {
+  step(f:Frame, frontal=false, interrupted=false) {
     const prev = this.samples.at(-1);
     if (!Number.isSafeInteger(f.ms) || f.ms<0 || (prev && f.ms<=prev.ms)) throw Error("Invalid frame timestamp");
-    this.cover(f.ms,this.windows);
+    this.cover(f.ms,this.windows,interrupted);
     const before = this.cycle.state;
-    if (prev && f.ms-prev.ms>250) { this.cycle.reset(); this.filter.reset(); }
+    if (prev && (interrupted || f.ms-prev.ms>MAX_GAP_MS)) { this.cycle.reset(); this.filter.reset(); }
     let s = measure(f,this.aspect,this.rules);
     if (frontal && s.reason==="assessable") s = {...s,knee:null,hip:null,overlay:null,reason:"frontal_view"};
     if (s.reason==="assessable") s = measure(this.filter.apply(f),this.aspect,this.rules);
@@ -141,14 +165,17 @@ export class Analyzer {
     this.samples.push(s);
     return s;
   }
+  liveCountStatus(): CountStatus {
+    const duration = this.samples.at(-1)?.ms ?? 0;
+    return countEvidence(this.windows, duration, this.rules.anchorMs + this.rules.minMs, this.cycle.reps.length).count_status;
+  }
   finish(duration:number) {
     if (!Number.isSafeInteger(duration) || duration <= (this.samples.at(-1)?.ms ?? 0)) throw Error("Invalid duration");
     const quality_windows = this.windows.map(w=>({...w}));
     this.cover(duration,quality_windows);
-    const assessable_ms = quality_windows.reduce((sum,w)=>sum+(w.reason==="assessable" ? w.end_ms-w.start_ms : 0),0);
-    // Zero tracked time means the counter saw nothing, which is different from counting zero reps.
-    const count_status:Run["count_status"] = assessable_ms>0 ? "counted" : "unassessable";
-    return {duration_ms:duration, rep_count:this.cycle.reps.length, count_status, reps:this.cycle.reps,
-      samples:this.samples, transitions:this.transitions, quality_windows, assessable_ms};
+    const rep_count = this.cycle.reps.length;
+    const evidence = countEvidence(quality_windows, duration, this.rules.anchorMs + this.rules.minMs, rep_count);
+    return {duration_ms:duration, rep_count, reps:this.cycle.reps,
+      samples:this.samples, transitions:this.transitions, quality_windows, ...evidence};
   }
 }

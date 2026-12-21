@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend.cli import read_video_file
 from backend.definition import SQUAT
 from backend.fixtures import DURATION_MS, frames
-from backend.pose import Frame, Point, Smoothing, analyze, count_status
+from backend.pose import Frame, Point, Smoothing, analyze
 from backend.process import run_video
 from backend.video import VideoError
 
@@ -114,13 +114,14 @@ def event_scores(matched: int, extra: int | None, missed: int | None) -> dict:
 
 def outcome(result: dict, expected_count: int, reference_ms: list[int] | None) -> dict:
     ended = [rep["end_ms"] for rep in result["reps"]]
-    status = count_status(result["assessable_ms"])
+    status = result["count_status"]
     counted = status == "counted"
     matches = latency(ended, reference_ms)
     return {
         "expected": expected_count,
         "count_status": status,
         "estimated": result["rep_count"] if counted else None,
+        "observed_complete_reps": result["rep_count"],
         "absolute_error": abs(result["rep_count"] - expected_count) if counted else None,
         "assessable_fraction": round(result["assessable_ms"] / result["duration_ms"], 4),
         "assessable_ms": result["assessable_ms"],
@@ -131,11 +132,12 @@ def outcome(result: dict, expected_count: int, reference_ms: list[int] | None) -
 
 
 def summary(rows: list[dict]) -> dict:
-    """Count error covers clips with tracked time. Unassessable clips are counted apart and still lower coverage."""
+    """Count error covers full-set estimates. All clips contribute to tracking coverage and event scoring."""
     if not rows:
         return {
             "clips": 0,
             "counted_clips": 0,
+            "partial_clips": 0,
             "unassessable_clips": 0,
             "rep_count_mae": None,
             "assessable_fraction": None,
@@ -152,7 +154,8 @@ def summary(rows: list[dict]) -> dict:
     return {
         "clips": len(rows),
         "counted_clips": len(errors),
-        "unassessable_clips": len(rows) - len(errors),
+        "partial_clips": sum(row["count_status"] == "partial" for row in rows),
+        "unassessable_clips": sum(row["count_status"] == "unassessable" for row in rows),
         "rep_count_mae": round(mean(errors), 4) if errors else None,
         "assessable_fraction": round(
             sum(row["assessable_ms"] for row in rows) / sum(row["duration_ms"] for row in rows), 4
@@ -292,7 +295,7 @@ def replay_capture(capture: dict, name: str, calibration: Calibration | None):
     for key in ("duration_ms", "assessable_ms", "reps", "rep_count", "transitions", "quality_windows"):
         if reference[key] != measured[key]:
             raise ValueError(f"Browser and reference disagree on {key}")
-    return measured
+    return {**measured, "count_status": reference["count_status"]}
 
 
 def grouped(rows):

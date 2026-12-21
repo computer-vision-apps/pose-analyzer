@@ -15,10 +15,11 @@ Use this for a set you do not need to record.
 1. Put the device on a stable surface and turn sideways.
 2. Select **Start camera** and allow camera access.
 3. Select **Stop camera** to end capture.
+4. Read **Last set** for the observed reps and the tracked and lost time. It stays until the next set starts.
 
 **What you see**
 
-The camera indicator stays visible. Until the counter has tracked you, the count line reads **not assessable yet** instead of 0. Camera fps describes presented frames per second. Inference fps counts frames per second of model computation. The example uses a licensed recording as the camera input.
+The camera indicator stays visible. The count line reads **not assessable yet** until tracking has lasted long enough to assess a repetition. If framing is lost, step back or adjust the camera to keep your shoulder, hip, knee and ankle in view. Camera fps describes presented frames per second. Inference fps counts frames per second of model computation. If the camera stops sending frames or is muted, **Tracking unavailable** replaces the count, angles and rates until new frames are analyzed. A rep that was in progress is not completed across the gap. The example uses a licensed recording as the camera input.
 
 ![Live camera in the browser](images/camera.png)
 
@@ -136,7 +137,7 @@ Use the rep list to inspect an estimate before saving a reviewed count.
 
 **What you see**
 
-The sample contains one accepted event. The partial descent and tracking gap do not add another. If the counter could not track any part of a clip, **Estimated reps** reads **Not assessable** instead of a number. That is not a zero count, because the counter saw nothing. A number, including 0, always means the counter tracked the person for some of the clip. See **Cannot assess** below.
+The sample contains one **Observed complete rep**. The partial descent and tracking gap do not add another. **Not assessable** means there was too little continuous tracking to assess a rep. A **0** under **Estimated reps** means the set had adequate coverage and the counter detected no complete squat.
 
 ![Count complete repetitions in the browser](images/quality.png)
 
@@ -169,7 +170,7 @@ The playhead moves to the gap. Its label explains which check failed. Assessable
 
 ![Cannot assess in the browser](images/quality.png)
 
-When assessable time is 0%, no part of the clip could be tracked and **Estimated reps** reads **Not assessable**, with a sentence saying so. This is the case for a clip with no person in it, or one where the legs are cropped out. The screenshot shows a blank six-second clip. A tracked clip with no complete squat shows **0** and a high assessable time.
+**Not assessable** can appear at 0% or with brief, disconnected fragments of tracking. In a longer partially tracked clip, **Observed complete reps** counts only movements the counter could follow through the entire cycle. Check **Lost tracking time** and the gap intervals before using the result.
 
 ![Not assessable in the browser](images/not-assessable.png)
 
@@ -282,7 +283,8 @@ Use this if you reviewed the playback and disagree with the automatic count.
 **How to use it**
 
 1. Under **Human review**, enter a whole number in **Reviewed count**.
-2. Select **Save correction** or **Clear correction**.
+2. Select **Save correction** or **Clear correction**. Until you save, a note beside the form says the download still has the earlier value.
+3. Choose **Download summary** to keep the estimate, observed complete reps, correction and coverage as a JSON file. The summary leaves out video and keypoints.
 
 **What you see**
 
@@ -296,7 +298,7 @@ The tab stores the correction as a separate field on the current result. Changin
 
 **Limits**
 
-The review expires after 30 minutes or when you close or reload the tab.
+The review expires after 30 minutes or when you close or reload the tab. Downloaded summaries stay where you saved them.
 
 ## Privacy
 

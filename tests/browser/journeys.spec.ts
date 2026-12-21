@@ -67,3 +67,23 @@ for (const [landmarks, label] of [["none", "not assessable yet"], ["standing", "
       await expect(page.getByText("Camera stopped.")).toBeVisible();
     });
 }
+
+test("one usable camera frame keeps the count unavailable and a lost stream can be retried", async ({ page }) => {
+  await fakeCamera(page);
+  await scriptWorker(page, [4]);
+  await page.goto("/");
+  const start = page.getByRole("button", { name: "Start camera" });
+  await start.press("Enter");
+  await expect.poll(() => page.evaluate(() => window.scripted.frames)).toBeGreaterThan(10);
+  await expect(page.getByText("Estimated reps · not assessable yet", { exact: true })).toBeVisible();
+  await expect(page.getByText(/step back or adjust the camera/i)).toBeVisible();
+  await page.locator("video").evaluate(video => {
+    const track = (video.srcObject as MediaStream).getVideoTracks()[0];
+    track.dispatchEvent(new Event("ended"));
+  });
+  await expect(page.getByText(/supported camera is unavailable/i)).toBeVisible();
+  await start.press("Enter");
+  await expect(page.getByText("Camera on", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Stop camera" }).press("Enter");
+  await expect(page.getByText("Camera stopped.", { exact: true })).toBeVisible();
+});
