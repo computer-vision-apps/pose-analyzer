@@ -12,7 +12,7 @@ from pathlib import Path
 from statistics import median
 
 from backend.cli import read_video_file
-from backend.pose import count_status
+from backend.pose import SQUAT, count_evidence
 from backend.process import run_video
 from backend.video import VideoError
 
@@ -62,11 +62,13 @@ def divergence(first: list[dict], second: list[dict]) -> dict:
 
 
 def view(duration_ms: int, sample_ms: list[int], result: dict) -> dict:
+    minimum_ms = SQUAT["anchorMs"] + SQUAT["minMs"]
+    _, status = count_evidence(result["quality_windows"], duration_ms, minimum_ms, result["rep_count"])
     return {
         "duration_ms": duration_ms, "sample_ms": sample_ms, "windows": result["quality_windows"],
         "transitions": result["transitions"], "reps": result["reps"], "rep_count": result["rep_count"],
         "assessable_ms": result["assessable_ms"],
-        "count_status": result.get("count_status") or count_status(result["assessable_ms"]),
+        "count_status": status,
     }
 
 
@@ -112,7 +114,9 @@ def table(rows: list[dict]) -> str:
     for row in rows:
         for label, key in (("Browser", "browser"), ("Native", "native")):
             path = row[key]
-            count = "Not assessable" if path["count_status"] == "unassessable" else str(path["rep_count"])
+            count = {"unassessable": "Not assessable", "partial": f"{path['rep_count']} observed"}.get(
+                path["count_status"], str(path["rep_count"])
+            )
             rate = path["sampling"]["rate_hz"]
             samples = f"{path['sampling']['samples']} at {rate} Hz" if rate else str(path["sampling"]["samples"])
             lines.append(f"| {row['clip']} | {label} | {count} | {shares(path['coverage'])} | {samples} "

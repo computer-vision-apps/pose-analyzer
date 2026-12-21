@@ -90,6 +90,7 @@ function App() {
 
   function correct(count:number|null) {
     if(count!==null && (!Number.isInteger(count)||count<0||count>100)) {setError(copy("invalid_correction"));return;}
+    setError("");
     setActive(current=>current?{...current,run:{...current.run,correction:count}}:null);
     setMessage(copy(count===null?"cleared":"saved"));
   }
@@ -112,7 +113,7 @@ function App() {
         {error && <p className="message error" role="alert">{error}</p>}
       </div>
       {active ? <Review key={active.session.id} run={active.run} url={active.url}
-        onCorrect={value => void correct(value)} onDelete={() => dialog.current?.showModal()} /> :
+        onCorrect={value => void correct(value)} onEdit={() => setMessage("")} onDelete={() => dialog.current?.showModal()} /> :
         <>
           {!working && <Camera calibration={calibration} onCalibration={updateCalibration} mode={smoothing} onBusy={setCameraBusy} />}
           <section className="panel intake">

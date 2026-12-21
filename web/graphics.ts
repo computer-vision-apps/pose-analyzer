@@ -2,11 +2,13 @@ import type { Run, Sample } from "./api";
 
 function context(canvas: HTMLCanvasElement): CanvasRenderingContext2D | null {
   const { width, height } = canvas.getBoundingClientRect();
+  const { clientWidth, clientHeight } = canvas;
+  if (clientWidth === 0 || clientHeight === 0) return null;
   const density = Math.min(window.devicePixelRatio || 1, 2);
   canvas.width = Math.round(width * density);
   canvas.height = Math.round(height * density);
   const ctx = canvas.getContext("2d");
-  ctx?.setTransform(density, 0, 0, density, 0, 0);
+  ctx?.setTransform(canvas.width / clientWidth, 0, 0, canvas.height / clientHeight, 0, 0);
   return ctx;
 }
 

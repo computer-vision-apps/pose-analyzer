@@ -8,23 +8,26 @@ Count a set of bodyweight squats with your camera, or open a recording and see e
 
 *The green line follows four tracked joints. Frame from “Squats 01” by Zimmermanns, CC BY 3.0, with the app’s overlay and measurements.*
 
-**Try it locally** with the three commands below. No public demo has been published yet. Three licensed clips have been measured, but nobody has counted their squats, so accuracy against human counts is unknown.
+**Try it locally** with the quick start below. Three licensed clips have been measured and still need independent human counts.
 
 ## What you can do
 
 - Start a live set and watch the count, knee angle and hip angle change as you move.
 - Open a recording and scrub to a rep or a gap in tracking.
-- Tell a clip the counter could not track (**Not assessable**) from a clip it tracked with no complete squat (**0**).
+- See **Not assessable** for insufficient tracking, **Observed complete reps** for partial coverage, or a set estimate when coverage is adequate.
 - Calibrate the counter with a standing pose and one slow squat.
 - Inspect a rep’s descent time, ascent time and minimum knee angle.
-- Save your reviewed count beside the estimate, then delete the review.
+- Keep a reviewed count with the current tab and download a JSON summary of the count, correction, tracking coverage and limitations. The summary omits the video and keypoints, holds the saved correction, and the page says when the field has an unsaved edit.
+- See **Tracking unavailable** in place of the live numbers when no new camera frame has been analyzed for 1.5 seconds, and end each set with a count of the tracked and lost time. No video is kept.
 - Explore the chart and angle table with a six-second synthetic sample.
 
 ## Quick start
 
-Use Node 22.13+ on the 22.x line or Node 24+. From the repository root:
+Use Node 22.13+ on the 22.x line or Node 24+. For a fresh checkout:
 
 ```sh
+git clone --branch main https://github.com/computer-vision-apps/pose-analyzer.git
+cd pose-analyzer
 npm ci
 npm run build:static
 npm run preview
@@ -44,11 +47,11 @@ flowchart LR
     Count --> Review["Overlay, events and human review"]
 ```
 
-A Web Worker runs BlazePose on one frame at a time. The counter corrects for the image aspect ratio and follows one limb chain through a set. Missing joints, a frontal view or a long gap interrupt a rep. If no part of a clip can be tracked, the review says **Not assessable** instead of printing 0. Select a detected rep to inspect the point where the counter first registered its bottom.
+A Web Worker runs BlazePose on one frame at a time. The counter corrects for the image aspect ratio and follows one limb chain through a set. Missing joints, a frontal view or a sampling gap over 250 ms interrupt a rep. A set estimate needs enough continuous usable time for a cycle, at least 90% coverage, and no interior tracking break. A partial review includes only observed complete reps and reports lost time. The live panel checks frame freshness on its own timer and hides the readings when tracking becomes unavailable. After a freeze or mute, only a fresh frame captured after the interruption can restore tracking. Movement on either side of the interruption belongs to separate counting intervals. A correction remains in tab memory until reload, close, deletion, or 30-minute expiry. Choose **Download summary** to keep a copy.
 
 ## Results
 
-December 3, 2026 · Ryzen 7 7840HS · Edge 158.0.4370.45 · default thresholds and exponential smoothing. The clips ran one after another from a clean build. These are the counter’s outputs on licensed inputs, not accuracy: nobody has counted these squats, and no threshold was changed in this round.
+Historical run on December 3, 2026 · Ryzen 7 7840HS · Edge 158.0.4370.45 · default thresholds and exponential smoothing. The table records the count labels from that earlier policy. Human counts remain pending.
 
 | Input | Browser count | Python count | Browser tracked time | Human count | Worker fps | Wall-clock fps |
 | --- | ---: | ---: | ---: | --- | ---: | ---: |
@@ -63,6 +66,7 @@ Wall-clock speed runs from **Analyze clip** to the finished review and includes 
 - There is no independent human count for any clip, so the counter’s accuracy is unmeasured. Two of the three inputs are short animations and the third is an excerpt.
 - Use a stable side view of one person. Loose clothes, poor light, frontal views and cropped legs can interrupt tracking.
 - Live sets and recordings are limited to one minute. Measurements describe movement in the image plane and cannot assess technique, health or injury risk.
+- The freshness check sees missing or muted frames. A camera that keeps delivering the same picture as new frames looks live.
 - Only desktop Edge on Windows has run the app locally. Physical cameras, mobile browsers, Safari and screen readers are unchecked: see the [checklist](docs/evidence/physical-checks.md).
 
 ## Releases and CI

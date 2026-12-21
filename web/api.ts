@@ -9,11 +9,12 @@ export type Sample = {
   overlay: [number, number][] | null;
 };
 export type QualityWindow = { start_ms: number; end_ms: number; reason: Reason };
+export type CountStatus = "counted" | "partial" | "unassessable";
 export type Run = {
   source: "demo" | "video";
   inference_fps?: number;
   rep_count: number;
-  count_status: "counted" | "unassessable";
+  count_status: CountStatus;
   duration_ms: number;
   assessable_ms: number;
   correction: number | null;

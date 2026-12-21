@@ -26,7 +26,7 @@ test("health, owner-scoped API, validated correction, deletion and local boundar
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: true } })).status()).toBe(422);
   expect((await request.patch(`${root}/${id}/correction`, { headers, data: { count: -1 } })).status()).toBe(422);
   const updated = await request.patch(`${root}/${id}/correction`, { headers, data: { count: 0 } });
-  expect(await updated.json()).toMatchObject({ rep_count: 1, count_status: "counted", correction: 0 });
+  expect(await updated.json()).toMatchObject({ rep_count: 1, count_status: "partial", correction: 0 });
   expect((await request.get(`${root}/${id}`, { headers })).headers()["cache-control"]).toBe("no-store");
   expect((await request.delete(`${root}/${id}`, { headers })).status()).toBe(204);
   expect((await request.get(`${root}/${id}/metrics`, { headers })).status()).toBe(404);
@@ -122,6 +122,23 @@ test("200% text in a wide font keeps intake and review inside 320 px", async ({ 
   expect(await width(), "review with reviewed count and gap selected").toBe(320);
   await page.getByRole("button", { name: "Delete session", exact: true }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete session" }).click();
+});
+
+test("the overlay and chart use the full canvas at 200% zoom", async ({ page }) => {
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.goto("/");
+  await page.getByRole("button", { name: "Try synthetic sample" }).press("Enter");
+  await expect(page.getByRole("heading", { name: "Session results" })).toBeFocused();
+  await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+  await page.getByRole("slider").press("ArrowRight");
+  for (const selector of [".stage canvas", ".angles canvas"]) {
+    await expect.poll(() => page.locator(selector).evaluate((canvas: HTMLCanvasElement) => {
+      const transform = canvas.getContext("2d")?.getTransform();
+      if (!transform) return Number.POSITIVE_INFINITY;
+      return Math.max(Math.abs(transform.a * canvas.clientWidth - canvas.width),
+        Math.abs(transform.d * canvas.clientHeight - canvas.height));
+    })).toBeLessThan(1);
+  }
 });
 
 test("bad upload is recoverable and user can cancel a pending transfer", async ({ page }) => {

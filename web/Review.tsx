@@ -9,6 +9,26 @@ function degrees(value: number | null | undefined) {
   return value == null ? copy("unavailable") : copy("degree", { angle: value });
 }
 
+function summaryDownload(run: Run): string {
+  const summary = {
+    schema_version: 1,
+    source: run.source,
+    estimate: {
+      status: run.count_status,
+      reps: run.count_status === "counted" ? run.rep_count : null,
+      observed_complete_reps: run.rep_count,
+    },
+    correction: run.correction,
+    coverage: {
+      duration_ms: run.duration_ms,
+      assessable_ms: run.assessable_ms,
+      lost_ms: run.duration_ms - run.assessable_ms,
+    },
+    limitations: copy("summaryLimitations"),
+  };
+  return `data:application/json;charset=utf-8,${encodeURIComponent(JSON.stringify(summary, null, 2) + "\n")}`;
+}
+
 function Angles({ run, ms }: { run: Run; ms: number }) {
   const graph = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -80,10 +100,18 @@ type Props = {
   run: Run;
   url: string | null;
   onCorrect: (count: number | null) => void;
+  onEdit: () => void;
   onDelete: () => void;
 };
 
-export default function Review({ run, url, onCorrect, onDelete }: Props) {
+// The download holds the saved correction. Say so whenever the field shows something else.
+function exportNote(saved: number | null, field: string) {
+  const edited = field.trim() === "" ? saved !== null : Number(field) !== saved;
+  if (saved === null) return copy(edited ? "downloadUnsavedNone" : "downloadNoCorrection");
+  return copy(edited ? "downloadUnsaved" : "downloadIncludes", { count: saved });
+}
+
+export default function Review({ run, url, onCorrect, onEdit, onDelete }: Props) {
   const [ms, setMs] = useState(0);
   const [seek, setSeek] = useState({ ms: 0 });
   const [count, setCount] = useState(String(run.correction ?? ""));
@@ -106,15 +134,18 @@ export default function Review({ run, url, onCorrect, onDelete }: Props) {
       <Playback run={run} url={url} playhead={{ ms, update: setMs, seek }} />
       <section className="panel assay" aria-label={copy("current")}>
         <div className="summary-grid">
-          <div><h3>{copy("estimate")}</h3>
+          <div><h3>{copy(run.count_status === "partial" ? "observedReps" : "estimate")}</h3>
             {run.count_status === "unassessable"
               ? <><p className="metric metric-word">{copy("notAssessable")}</p>
                 <p className="muted">{copy("notAssessableHelp")}</p></>
               : <p className="metric">{run.rep_count}</p>}
+            {run.count_status === "partial" && <p className="muted">{copy("partialHelp")}</p>}
             {run.correction !== null && <p className="muted">{copy("reviewed", { count: run.correction })}</p>}</div>
           <div><h3>{copy("assessable")}</h3>
             <p className="metric">{copy("percent", { value: Math.round(100 * run.assessable_ms / run.duration_ms) })}</p>
             <p className="muted">{copy("summary", { assessable: seconds(run.assessable_ms), total: seconds(run.duration_ms) })}</p>
+            {run.assessable_ms < run.duration_ms && <p className="muted">
+              {copy("lostTime", { time: seconds(run.duration_ms - run.assessable_ms) })}</p>}
           </div>
         </div>
         <div className="playhead-title"><h3>{copy("current")}</h3>
@@ -141,12 +172,18 @@ export default function Review({ run, url, onCorrect, onDelete }: Props) {
         if (count !== "") onCorrect(Number(count));
       }}>
         <label>{copy("reviewedLabel")}<input type="number" min={0} max={100} step={1} required value={count}
-          onChange={event => setCount(event.currentTarget.value)} /></label>
+          onChange={event => { setCount(event.currentTarget.value); onEdit(); }} /></label>
         <button className="secondary" type="submit">{copy("save")}</button>
         {run.correction !== null && <button className="secondary" type="button"
           onClick={() => { onCorrect(null); setCount(""); }}>{copy("clear")}</button>}
       </form>
-      <button className="danger" type="button" onClick={onDelete}>{copy("deletion")}</button>
+      <p className="muted small" id="download-note" aria-live="polite">{exportNote(run.correction, count)}</p>
+      <div className="form-actions">
+        <a className="secondary summary-download" href={summaryDownload(run)} download="pose-summary.json"
+          aria-describedby="download-note">
+          {copy("downloadSummary")}</a>
+        <button className="danger" type="button" onClick={onDelete}>{copy("deletion")}</button>
+      </div>
     </section>
   </>;
 }

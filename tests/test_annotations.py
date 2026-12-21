@@ -37,8 +37,10 @@ def test_label_origin_is_required_and_constrained_by_blinding():
 
 
 def test_headline_numbers_use_independent_human_labels_only():
-    good = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [{"end_ms": 50}], "rep_count": 1}, 1, [50])
-    bad = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0}, 4, [10, 20, 30, 40])
+    good = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [{"end_ms": 50}], "rep_count": 1,
+                    "count_status": "counted"}, 1, [50])
+    bad = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0,
+                   "count_status": "counted"}, 4, [10, 20, 30, 40])
     conditions = {"view": "side", "speed": "slow", "lighting": "bright", "clothing": "loose"}
     rows = [{**good, **conditions, "label_origin": "independent_human"},
             {**bad, **conditions, "label_origin": "author_draft"},
@@ -52,13 +54,14 @@ def test_headline_numbers_use_independent_human_labels_only():
 
 
 def test_event_scores_are_undefined_without_events():
-    empty = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0}, 0, [])
+    tracked = {"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0, "count_status": "counted"}
+    empty = outcome(tracked, 0, [])
     assert (empty["precision"], empty["recall"], empty["f1"]) == (None, None, None)
-    none = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0}, 2, None)
+    none = outcome(tracked, 2, None)
     assert (none["precision"], none["recall"], none["f1"]) == (None, None, None)
-    miss = outcome({"duration_ms": 100, "assessable_ms": 80, "reps": [], "rep_count": 0}, 2, [10, 40])
+    miss = outcome(tracked, 2, [10, 40])
     assert (miss["precision"], miss["recall"], miss["f1"]) == (None, 0, None)
-    extra = outcome({"duration_ms": 9000, "assessable_ms": 80, "reps": [{"end_ms": 5000}], "rep_count": 1}, 1, [10])
+    extra = outcome({**tracked, "duration_ms": 9000, "reps": [{"end_ms": 5000}], "rep_count": 1}, 1, [10])
     assert (extra["precision"], extra["recall"], extra["f1"]) == (0, 0, 0)
 
 
@@ -163,7 +166,7 @@ def test_import_cli_reports_success_and_errors(workspace, monkeypatch, capsys):
 
 
 def native(assessable_ms: int, ends: list[int]) -> dict:
-    return {"duration_ms": 6000, "assessable_ms": assessable_ms, "rep_count": len(ends),
+    return {"duration_ms": 6000, "assessable_ms": assessable_ms, "rep_count": len(ends), "count_status": "counted",
             "reps": [{"start_ms": e - 900, "bottom_ms": e - 400, "end_ms": e} for e in ends]}
 
 

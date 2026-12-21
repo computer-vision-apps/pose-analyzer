@@ -12,6 +12,7 @@ JOINTS = tuple(SQUAT["joints"])
 MAX_GAP_MS = 250
 MIN_VISIBILITY = 0.60
 Smoothing = Literal["off", "ema", "median"]
+CountStatus = Literal["counted", "partial", "unassessable"]
 
 
 @dataclass(frozen=True)
@@ -207,15 +208,32 @@ def analyze(frames: Iterable[Frame], duration_ms: int, *, aspect: float = 1.0, s
         })
         previous, previous_reason = ms, reason
     cover_until(duration_ms)
-    assessable_ms = sum(w["end_ms"] - w["start_ms"] for w in windows if w["reason"] == "assessable")
+    assessable_ms, status = count_evidence(windows, duration_ms, rules["anchorMs"] + rules["minMs"], len(squat.reps))
     return {
         "algorithm": rules["id"], "smoothing": smoothing, "duration_ms": duration_ms, "rep_count": len(squat.reps),
-        "count_status": count_status(assessable_ms),
+        "count_status": status,
         "reps": squat.reps, "samples": samples, "quality_windows": windows, "transitions": transitions,
         "assessable_ms": assessable_ms,
     }
 
 
-def count_status(assessable_ms: int) -> Literal["counted", "unassessable"]:
-    """Zero tracked time means the counter saw nothing, which is different from counting zero reps."""
-    return "counted" if assessable_ms > 0 else "unassessable"
+def count_evidence(
+    windows: Sequence[Window], duration_ms: int, minimum_ms: int, reps: int
+) -> tuple[int, CountStatus]:
+    assessable_ms = longest_usable = lost = longest_lost = 0
+    interrupted = False
+    for window in windows:
+        span = window["end_ms"] - window["start_ms"]
+        if window["reason"] == "assessable":
+            interrupted = interrupted or (assessable_ms > 0 and lost > 0)
+            assessable_ms += span
+            longest_usable = max(longest_usable, span)
+            lost = 0
+        else:
+            lost += span
+            longest_lost = max(longest_lost, lost)
+    if longest_usable < minimum_ms and reps == 0:
+        return assessable_ms, "unassessable"
+    if not interrupted and assessable_ms * 10 >= duration_ms * 9 and longest_lost <= MAX_GAP_MS:
+        return assessable_ms, "counted"
+    return assessable_ms, "partial"

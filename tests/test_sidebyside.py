@@ -45,26 +45,28 @@ def browser_capture(**over):
 
 
 def native_result(**over):
-    base = {"duration_ms": 1000, "rep_count": 0, "assessable_ms": 600, "reps": [], "transitions": [],
-            "samples": [{"ms": 0}, {"ms": 100}], "quality_windows": windows((0, 600, "assessable"), (600, 1000, "frontal_view")),
+    base = {"duration_ms": 1000, "rep_count": 0, "assessable_ms": 700, "reps": [], "transitions": [],
+            "samples": [{"ms": 0}, {"ms": 100}], "quality_windows": windows((0, 700, "assessable"), (700, 1000, "frontal_view")),
             "media": {"decoded_frames": 25, "sampled_frames": 2}}
     return {**base, **over}
 
 
 def test_views_derive_count_status_when_a_capture_predates_it():
     assert from_browser(browser_capture())["count_status"] == "unassessable"
-    assert from_browser(browser_capture(assessable_ms=500))["count_status"] == "counted"
-    assert from_native(native_result())["count_status"] == "counted"
-    assert from_browser(browser_capture(count_status="counted"))["count_status"] == "counted"
+    assert from_browser(browser_capture(assessable_ms=500,
+                        quality_windows=windows((0, 500, "assessable"), (500, 1000, "missing_joints"))))[
+                            "count_status"] == "unassessable"
+    assert from_native(native_result())["count_status"] == "partial"
+    assert from_browser(browser_capture(count_status="counted"))["count_status"] == "unassessable"
 
 
 def test_compare_puts_both_paths_in_one_row_and_names_the_disagreement():
     row = compare("clip-a", from_browser(browser_capture()), from_native(native_result()))
     assert row["clip"] == "clip-a"
-    assert row["browser"]["count_status"] == "unassessable" and row["native"]["count_status"] == "counted"
+    assert row["browser"]["count_status"] == "unassessable" and row["native"]["count_status"] == "partial"
     assert row["browser"]["coverage"] == {"missing_joints": 1.0}
-    assert row["native"]["coverage"] == {"assessable": 0.6, "frontal_view": 0.4}
-    assert row["tracked_overlap"] == {"overlap_ms": 0, "union_ms": 600, "iou": 0.0}
+    assert row["native"]["coverage"] == {"assessable": 0.7, "frontal_view": 0.3}
+    assert row["tracked_overlap"] == {"overlap_ms": 0, "union_ms": 700, "iou": 0.0}
     assert row["agree_on_count_status"] is False and row["agree_on_rep_count"] is True
     assert row["browser"]["sampling"]["samples"] == 3 and row["native"]["sampling"]["samples"] == 2
 
@@ -74,7 +76,7 @@ def test_table_lists_each_clip_and_both_paths():
     lines = text.splitlines()
     assert lines[0].startswith("| Clip | Path |") and lines[1].startswith("| --- |")
     assert "| clip-a | Browser |" in text and "| clip-a | Native |" in text
-    assert "Not assessable" in text and "assessable 60%" in text.replace("Assessable", "assessable")
+    assert "Not assessable" in text and "0 observed | assessable 70%" in text
 
 
 def test_small_container_rounding_differences_are_accepted():
